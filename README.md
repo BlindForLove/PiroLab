@@ -87,7 +87,7 @@ No muevas el cartón entre los pasos 2 y 3. Si la pieza no entra o baila, cambia
 ## Antes de grabar
 
 - El 0,0 es la esquina delantera izquierda. Sin homing no se puede grabar, y si algo se sale del área tampoco.
-- **Encuadrar** dibuja el rectángulo que ocupará el trabajo. **Luz %** es la potencia del punto; con 0 va apagado.
+- **Encuadrar** dibuja el rectángulo que ocupará el trabajo (también tienes **Encuadrar pieza** y **Luz %** directamente dentro de *Tamaño y posición* de cada imagen para ir moviendo, redimensionando y encuadrando sin cambiar de pestaña). **Luz %** es la potencia del punto; con 0 va apagado.
 - Los ajustes de **Material** son los del manual de la Kortek (2,5, 5 y 10 W). Los del contorno marcado y el cartón son orientativos. Haz siempre una prueba.
 - Si no encuentra la máquina, cierra CutLabX e instala el driver CH340 de la tarjeta TF.
 - **Ajuste en directo:** en la pestaña **Máquina**, mientras graba, puedes variar la **velocidad** y la **potencia** entre el 10 % y el 200 % al instante sin parar el trabajo.

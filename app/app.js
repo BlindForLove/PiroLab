@@ -138,6 +138,8 @@ document.querySelectorAll('#tabs .tab').forEach(b => {
 });
 $('goMachine').onclick = () => setTab('machine');
 $('topProgress').onclick = () => setTab('machine');
+$('miniConn').onclick = () => $('conn').click();
+$('miniHome').onclick = () => $('home').click();
 
 // ---------- Imágenes y piezas ----------
 async function loadImage(src) {
@@ -554,7 +556,12 @@ function ui() {
   $('machJobInfo').textContent = fresh
     ? `Hoja ${curSheet + 1} de ${totalSheetsCount()} · Preparada (${dur(preparedJob.seconds)})`
     : `Hoja ${curSheet + 1} de ${totalSheetsCount()} · ${preparedJob ? 'Cambiada (prepara de nuevo)' : 'Sin preparar'}`;
-  $('boardToHead').disabled = $('boardCenterHead').disabled = $('boardFrame').disabled = !g || busy;
+  $('boardToHead').disabled = $('boardCenterHead').disabled = $('boardFrame').disabled = busy;
+  $('frameObj').disabled = busy || !sel;
+  $('tbFrame').disabled = busy || !sel;
+  $('miniConn').hidden = !!g;
+  $('miniHome').hidden = !g;
+  $('miniHome').disabled = busy;
   syncOverrideUI();
 }
 
@@ -588,12 +595,43 @@ function moveTo(x, y) {
   if (x < 0 || y < 0 || x > cfg.bedW || y > cfg.bedH) throw new Error('Ese punto está fuera del área');
   return g.goTo(x, y, 5000);
 }
+async function runFrameRect(x0, y0, x1, y1) {
+  ready();
+  if (x0 < -0.01 || y0 < -0.01 || x1 > cfg.bedW + 0.01 || y1 > cfg.bedH + 0.01) {
+    throw new Error('Se sale del área de trabajo. Muévelo o hazlo más pequeño');
+  }
+  const cx0 = Math.max(0, x0), cy0 = Math.max(0, y0);
+  const cx1 = Math.min(cfg.bedW, x1), cy1 = Math.min(cfg.bedH, y1);
+  const s = Math.round(cfg.fp / 100 * (g.settings[30] || 1000));
+  const p = (x, y) => `X${x.toFixed(2)} Y${y.toFixed(2)}`;
+  await execute(['G21', 'G90', 'M5 S0', `G0 ${p(cx0, cy0)}`, `M3 S${s}`, `G1 F3000 ${p(cx1, cy0)}`, `G1 ${p(cx1, cy1)}`, `G1 ${p(cx0, cy1)}`, `G1 ${p(cx0, cy0)}`, 'M5 S0']);
+}
+function pieceBounds(o) {
+  const b = box(o);
+  let x0 = b.x, y0 = b.y, x1 = b.x + b.w, y1 = b.y + b.h;
+  for (const op of ['outline', 'detail', 'cut']) {
+    if (o[op]?.on) {
+      for (const l of lines(o, op)) {
+        for (const [lx, ly] of l) {
+          const mx = b.x + lx, my = b.y + b.h - ly;
+          if (mx < x0) x0 = mx; if (mx > x1) x1 = mx;
+          if (my < y0) y0 = my; if (my > y1) y1 = my;
+        }
+      }
+    }
+  }
+  return { x0, y0, x1, y1 };
+}
 $('frame').onclick = guard(async () => {
   ready();
   const job = isJobFresh() ? preparedJob : buildJob();
-  const { x0, y0, x1, y1 } = job.bounds, s = Math.round(cfg.fp / 100 * (g.settings[30] || 1000));
-  const p = (x, y) => `X${x.toFixed(2)} Y${y.toFixed(2)}`;
-  await execute(['G21', 'G90', 'M5 S0', `G0 ${p(x0, y0)}`, `M3 S${s}`, `G1 F3000 ${p(x1, y0)}`, `G1 ${p(x1, y1)}`, `G1 ${p(x0, y1)}`, `G1 ${p(x0, y0)}`, 'M5 S0']);
+  const { x0, y0, x1, y1 } = job.bounds;
+  await runFrameRect(x0, y0, x1, y1);
+});
+$('frameObj').onclick = guard(async () => {
+  if (!sel) throw new Error('Selecciona primero una pieza');
+  const { x0, y0, x1, y1 } = pieceBounds(sel);
+  await runFrameRect(x0, y0, x1, y1);
 });
 $('run').onclick = guard(() => {
   ready();
@@ -732,6 +770,7 @@ function syncCutWarn() {
 function syncToolbar() {
   const has = !!sel, isPanel = sel?.type === 'panel';
   $('tbCenter').disabled = !has || !!sel?.fixed;
+  $('tbFrame').disabled = !has || busy;
   $('tbRot90').disabled = !has || isPanel;
   $('tbFlip').disabled = !has || isPanel;
   $('tbDup').disabled = !has || !!sel?.fixed;
@@ -1057,6 +1096,7 @@ $('backDel').onclick = act(o => {
 
 // Barra vertical sobre la mesa
 $('tbCenter').onclick = () => $('center').click();
+$('tbFrame').onclick = () => $('frameObj').click();
 $('tbRot90').onclick = act(o => { if (o.type !== 'panel') o.rot = (o.rot + 90) % 360; });
 $('tbFlip').onclick = () => $('flip').click();
 $('tbDup').onclick = () => $('dup').click();
@@ -1131,9 +1171,7 @@ $('boardFrame').onclick = guard(async () => {
   if (x0 !== board.x || y0 !== board.y || x1 !== board.x + board.w || y1 !== board.y + board.h) {
     toast('La tabla sobresale del recorrido: encuadrando la zona alcanzable');
   }
-  const s = Math.round(cfg.fp / 100 * (g.settings[30] || 1000));
-  const p = (x, y) => `X${x.toFixed(2)} Y${y.toFixed(2)}`;
-  await execute(['G21', 'G90', 'M5 S0', `G0 ${p(x0, y0)}`, `M3 S${s}`, `G1 F3000 ${p(x1, y0)}`, `G1 ${p(x1, y1)}`, `G1 ${p(x0, y1)}`, `G1 ${p(x0, y0)}`, 'M5 S0']);
+  await runFrameRect(x0, y0, x1, y1);
 });
 
 // ---------- Mesa (Preparar) con zoom y desplazamiento ----------
@@ -2089,6 +2127,7 @@ for (const k of ['watt', 'bedW', 'bedH', 'fp', 'air']) {
     if (k === 'air') cfg[k] = i.checked;
     else if (k === 'watt') cfg[k] = i.value;
     else { if (i.value !== '') cfg[k] = Math.min(+i.max, Math.max(+i.min, +i.value)); i.value = cfg[k]; }
+    if (k === 'fp') $('fpObj').value = cfg.fp;
     saveCfg();
     presets();
     if (k === 'bedW' || k === 'bedH' || k === 'air') invalidateJob();
@@ -2097,6 +2136,13 @@ for (const k of ['watt', 'bedW', 'bedH', 'fp', 'air']) {
     if (activeTab === 'preview') drawPreview();
   };
 }
+$('fpObj').value = cfg.fp;
+$('fpObj').onchange = $('fpObj').oninput = () => {
+  if ($('fpObj').value === '') return;
+  cfg.fp = Math.min(+$('fpObj').max, Math.max(+$('fpObj').min, +$('fpObj').value));
+  $('fp').value = cfg.fp;
+  saveCfg();
+};
 
 presets();
 syncHistoryButtons();

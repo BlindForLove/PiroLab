@@ -71,6 +71,10 @@
             <button type="button" id="toHead">Al cabezal</button>
             <button type="button" id="flip" class="img-only">Espejo</button>
           </div>
+          <div class="row frame-row">
+            <button type="button" id="frameObj" title="Recorre con el láser el recuadro de esta pieza para cuadrarla sobre la madera">Encuadrar pieza</button>
+            <label class="fp-inline" title="Potencia del punto visible al encuadrar. 0 = láser apagado">Luz % <input id="fpObj" type="number" min="0" max="3" step="0.5"></label>
+          </div>
         </div>
       </details>
 
@@ -208,6 +212,9 @@
       <button type="button" id="tbCenter" title="Centrar pieza en la mesa">
         <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="3.5"/><path d="M10 2.5v3M10 14.5v3M2.5 10h3M14.5 10h3"/></svg>
       </button>
+      <button type="button" id="tbFrame" title="Encuadrar esta pieza con el láser">
+        <svg viewBox="0 0 20 20"><path d="M3.5 7V3.5H7M13 3.5h3.5V7M16.5 13v3.5H13M7 16.5H3.5V13"/><circle cx="10" cy="10" r="1.6"/></svg>
+      </button>
       <button type="button" id="tbRot90" title="Girar 90°">
         <svg viewBox="0 0 20 20"><path d="M14.5 6.5A5.5 5.5 0 1 0 15.3 12"/><path d="M14.8 3.2v3.6h-3.6"/></svg>
       </button>
@@ -296,6 +303,10 @@
       <div class="mini-st">
         <span id="miniState">Sin conectar</span>
         <button type="button" id="goMachine">Abrir</button>
+      </div>
+      <div class="row" id="miniQuick">
+        <button type="button" id="miniConn" class="main">Conectar USB</button>
+        <button type="button" id="miniHome" hidden>Homing</button>
       </div>
     </div>
   </aside>

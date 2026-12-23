@@ -281,6 +281,15 @@ details.sec[open] > summary::before { content: "▾"; }
 }
 #anchor button { width: 15px; height: 15px; padding: 0; border-radius: 2px; }
 #anchor .on { background: var(--acc); border-color: var(--acc); }
+.frame-row .fp-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--dim);
+  font-size: 12px;
+  flex: none;
+}
+.frame-row .fp-inline input { width: 54px; }
 
 .warn-box {
   background: #3d2e12;
