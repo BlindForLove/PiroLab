@@ -2,6 +2,8 @@
 
 Programa de Windows para grabar y cortar con la láser **Genmitsu Kortek**. Convierte un PNG o JPG en contorno, sombreado, detalles interiores y corte, y genera cajas, llaveros y piezas grabadas por las dos caras. Todo con el tamaño y la posición exactos en milímetros.
 
+**[Descargar Instalar-PiroLab.exe para Windows](https://github.com/BlindForLove/PiroLab/releases/latest/download/Instalar-PiroLab.exe)**
+
 ![Preparar una pieza](docs/principal.png)
 
 > [!WARNING]
@@ -80,18 +82,13 @@ No muevas el cartón entre los pasos 2 y 3. Si la pieza no entra o baila, cambia
 
 ## Instalar
 
-Todavía no hay una versión publicada para descargar. Para crear el instalador necesitas [Node.js](https://nodejs.org):
-
-```
-npm install
-npm run exe
-```
-
-Sale en `dist/Instalar-PiroLab.exe`. No está firmado, así que Windows puede avisar: **Más información → Ejecutar de todas formas**.
+1. Descarga **[Instalar-PiroLab.exe](https://github.com/BlindForLove/PiroLab/releases/latest/download/Instalar-PiroLab.exe)** desde la sección de [Releases](https://github.com/BlindForLove/PiroLab/releases).
+2. Ejecútalo con doble clic: se instala solo y crea el acceso directo en el escritorio (no necesitas instalar Node.js ni nada más).
+3. Al no llevar certificado de pago, Windows puede mostrar *"Windows protegió su PC"*: pulsa **Más información → Ejecutar de todas formas**.
 
 ## Para desarrollar
 
-`npm start` abre el programa y `npm test` pasa las pruebas.
+Con [Node.js](https://nodejs.org): `npm install`, `npm start` abre el programa, `npm test` pasa las pruebas y `npm run exe` genera `dist/Instalar-PiroLab.exe`.
 
 | Archivo | Contenido |
 |---|---|
