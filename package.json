@@ -1,7 +1,7 @@
 {
   "name": "pirolab",
   "productName": "PiroLab",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Contorno, sombreado y corte láser a partir de imágenes",
   "author": "BlindForLove",
   "private": true,

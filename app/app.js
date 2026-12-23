@@ -8,13 +8,18 @@ import { parseToolpath, ToolpathRenderer, KIND_RAPID, OP_COLOR, OP_NAME } from '
 import { BoxViewer3D } from './view3d.js';
 
 const $ = id => document.getElementById(id), RAPID = 7000;
-const cfg = { watt: '10', bedW: 200, bedH: 150, fp: 1, air: true };
+const defaultBoard = () => ({ on: false, x: 20, y: 20, w: 160, h: 110, link: true });
+const cfg = { watt: '10', bedW: 200, bedH: 150, fp: 1, air: true, board: defaultBoard() };
 try { Object.assign(cfg, JSON.parse(localStorage.laserCfg || '{}')); } catch {}
+cfg.board = { ...defaultBoard(), ...(cfg.board || {}) };
+let board = { ...cfg.board };
+const saveCfg = () => { cfg.board = { ...board }; localStorage.laserCfg = JSON.stringify(cfg); };
 
 let objs = [], sel = null, anchor = [0, 0];
 let curSheet = 0, sheetCount = 1, nextId = 1;
 let activeTab = 'prepare';
 let g = null, simulated = false, busy = false;
+let liveOv = { feed: 100, power: 100 };
 let preparedJob = null, preparedTp = null, jobStale = false, pending = null;
 
 const COL = { outline: '#1787e0', detail: '#12823a', cut: '#e0261b' };
@@ -70,6 +75,7 @@ function snapshot() {
     curSheet,
     sheetCount,
     selId: sel?.id || null,
+    board: { ...board },
   };
 }
 function pushUndo(snap = snapshot()) {
@@ -89,6 +95,7 @@ function applySnap(snap) {
   });
   curSheet = snap.curSheet;
   sheetCount = Math.max(1, snap.sheetCount, maxUsedSheet() + 1, curSheet + 1);
+  if (snap.board) { board = { ...defaultBoard(), ...snap.board }; saveCfg(); }
   sel = objs.find(o => o.id === snap.selId) || null;
   if (sel && (sel.sheet || 0) !== curSheet) curSheet = sel.sheet || 0;
   invalidateJob();
@@ -130,6 +137,7 @@ document.querySelectorAll('#tabs .tab').forEach(b => {
   b.onclick = () => setTab(b.dataset.tab);
 });
 $('goMachine').onclick = () => setTab('machine');
+$('topProgress').onclick = () => setTab('machine');
 
 // ---------- Imágenes y piezas ----------
 async function loadImage(src) {
@@ -163,13 +171,16 @@ const dataUrl = f => new Promise((ok, no) => {
 
 async function addFile(f) {
   const src = await dataUrl(f), im = await loadImage(src), { width: iw, height: ih } = im.bmp;
-  const k = Math.min(80 / Math.max(iw, ih), cfg.bedW * 0.9 / iw, cfg.bedH * 0.9 / ih);
+  const tw = board.on ? board.w : cfg.bedW, th = board.on ? board.h : cfg.bedH;
+  const k = Math.min(80 / Math.max(iw, ih), tw * 0.85 / iw, th * 0.85 / ih);
   const [, p, s, i] = ENGRAVE[cfg.watt][1], c = CUT[cfg.watt][0];
   pushUndo();
   const o = {
     id: newId(), type: 'image', name: f.name, src, ...im,
     sheet: curSheet, on: null,
-    cx: cfg.bedW / 2, cy: cfg.bedH / 2, w: r2(iw * k), h: r2(ih * k), rot: 0, flip: false, lock: true,
+    cx: r2(board.on ? board.x + board.w / 2 : cfg.bedW / 2),
+    cy: r2(board.on ? board.y + board.h / 2 : cfg.bedH / 2),
+    w: r2(iw * k), h: r2(ih * k), rot: 0, flip: false, lock: true,
     outline: { on: true, kind: 'outer', offset: 0, threshold: 0.15, power: p, speed: 3000, passes: 1 },
     shade: { on: true, mode: 'dither', brightness: 0, contrast: 0, gamma: 1, invert: false, threshold: 0.5, interval: i, speed: s, pMin: 0, pMax: p, passes: 1 },
     detail: defaultDetail(), ring: defaultRing(),
@@ -479,7 +490,30 @@ async function connect(transport, isSim) {
   if (mw && mh && (mw !== cfg.bedW || mh !== cfg.bedH)) log(`La máquina indica un recorrido de ${mw} × ${mh} mm`);
   // Si $30 difiere del trabajo preparado, hay que volver a preparar
   if (preparedJob && (m.settings[30] || 1000) !== preparedJob.sMax) invalidateJob();
+  liveOv = { feed: 100, power: 100 };
+  syncOverrideUI();
   ui();
+}
+
+function syncOverrideUI() {
+  const st = g?.status;
+  const curF = st?.fs?.[0] || 0;
+  $('ovFeed').value = liveOv.feed;
+  $('ovPower').value = liveOv.power;
+  $('ovFeedVal').textContent = `${liveOv.feed} %` + (curF > 0 ? ` · ${Math.round(curF)} mm/min` : '');
+  $('ovPowerVal').textContent = `${liveOv.power} %`;
+  $('ovFeedVal').classList.toggle('mod', liveOv.feed !== 100);
+  $('ovPowerVal').classList.toggle('mod', liveOv.power !== 100);
+  const dis = !g;
+  $('ovFeed').disabled = $('ovPower').disabled = dis;
+  $('ovReset').disabled = dis || (liveOv.feed === 100 && liveOv.power === 100);
+  document.querySelectorAll('[data-ov]').forEach(b => { b.disabled = dis; });
+}
+function applyOverride(kind, pct) {
+  const v = Math.max(10, Math.min(200, Math.round(pct)));
+  liveOv[kind] = v;
+  if (g) g.setOverride(kind, v);
+  syncOverrideUI();
 }
 
 const STATES = { Idle: 'Lista', Run: 'Trabajando', Hold: 'En pausa', Jog: 'Moviendo', Alarm: 'Bloqueada', Door: 'Tapa abierta', Home: 'Buscando origen', Check: 'Prueba', Sleep: 'Dormida' };
@@ -493,6 +527,7 @@ function showStatus(s) {
   $('pause').textContent = k === 'Hold' || k === 'Door' ? 'Seguir' : 'Pausa';
   const dot = $('connDot');
   dot.className = 'dot ' + (k === 'Run' ? 'run' : k === 'Alarm' || k === 'Door' ? 'warn' : 'ok');
+  syncOverrideUI();
   draw();
 }
 
@@ -519,6 +554,8 @@ function ui() {
   $('machJobInfo').textContent = fresh
     ? `Hoja ${curSheet + 1} de ${totalSheetsCount()} · Preparada (${dur(preparedJob.seconds)})`
     : `Hoja ${curSheet + 1} de ${totalSheetsCount()} · ${preparedJob ? 'Cambiada (prepara de nuevo)' : 'Sin preparar'}`;
+  $('boardToHead').disabled = $('boardCenterHead').disabled = $('boardFrame').disabled = !g || busy;
+  syncOverrideUI();
 }
 
 $('conn').onclick = guard(async () => {
@@ -564,8 +601,12 @@ $('run').onclick = guard(() => {
   pending = preparedJob;
   const b = pending.bounds;
   const steps = pending.ops.map(op => op.kind === 'outline' ? 'contorno' : ({ shade: 'sombreado', detail: 'detalles', cut: 'corte' })[op.kind]);
-  $('sum').textContent = `Hoja ${curSheet + 1} de ${totalSheetsCount()}. Orden: ${steps.join(', ')}. Ocupa ${(b.x1 - b.x0).toFixed(1)} × ${(b.y1 - b.y0).toFixed(1)} mm desde X ${b.x0.toFixed(1)}, Y ${b.y0.toFixed(1)}. Unos ${dur(pending.seconds)}.`;
-  $('note').textContent = sheetNote(curSheet); $('note').hidden = !$('note').textContent;
+  const ovNote = (liveOv.feed !== 100 || liveOv.power !== 100) ? ` Ajuste en directo activo: velocidad ${liveOv.feed} %, potencia ${liveOv.power} %.` : '';
+  $('sum').textContent = `Hoja ${curSheet + 1} de ${totalSheetsCount()}. Orden: ${steps.join(', ')}. Ocupa ${(b.x1 - b.x0).toFixed(1)} × ${(b.y1 - b.y0).toFixed(1)} mm desde X ${b.x0.toFixed(1)}, Y ${b.y0.toFixed(1)}. Unos ${dur(pending.seconds)}.${ovNote}`;
+  const notes = [sheetNote(curSheet)];
+  if (outsideBoard(curSheet)) notes.push('Aviso: parte del diseño sobresale de la tabla de madera colocada.');
+  $('note').textContent = notes.filter(Boolean).join(' ');
+  $('note').hidden = !$('note').textContent;
   $('dlg').showModal();
 });
 $('no').onclick = () => $('dlg').close();
@@ -578,6 +619,19 @@ $('yes').onclick = guard(async () => {
 $('pause').onclick = () => { if (/^(Hold|Door)/.test(g.status.state)) g.resume(); else g.pause(); };
 $('stop').onclick = guard(() => g.stop());
 $('stopMirror').onclick = () => $('stop').click();
+$('ovFeed').oninput = () => applyOverride('feed', +$('ovFeed').value);
+$('ovPower').oninput = () => applyOverride('power', +$('ovPower').value);
+document.querySelectorAll('[data-ov]').forEach(b => {
+  b.onclick = () => {
+    const [k, d] = b.dataset.ov.split(',');
+    applyOverride(k, liveOv[k] + (+d));
+  };
+});
+$('ovReset').onclick = () => {
+  liveOv = { feed: 100, power: 100 };
+  if (g) g.resetOverrides();
+  syncOverrideUI();
+};
 $('cmdf').onsubmit = e => { e.preventDefault(); sendCmd(); };
 const sendCmd = guard(async () => {
   if (!g) throw new Error('Conecta primero la máquina');
@@ -685,10 +739,62 @@ function syncToolbar() {
   syncHistoryButtons();
 }
 
+function outsideBoard(s = curSheet) {
+  if (!board.on) return false;
+  for (const o of sheetObjs(s)) {
+    if (o.fixed === 'guide') continue;
+    const hasOp = o.type === 'panel' ? o.cut?.on : (o.outline?.on || o.shade?.on || o.detail?.on || o.cut?.on);
+    if (!hasOp) continue;
+    const b = box(o);
+    if (b.x < board.x - 0.1 || b.y < board.y - 0.1 || b.x + b.w > board.x + board.w + 0.1 || b.y + b.h > board.y + board.h + 0.1) return true;
+  }
+  return false;
+}
+function boardOverhangsBed() {
+  return board.on && (board.x < -0.05 || board.y < -0.05 || board.x + board.w > cfg.bedW + 0.05 || board.y + board.h > cfg.bedH + 0.05);
+}
+function syncBoardUI() {
+  $('boardOn').checked = !!board.on;
+  $('boardBody').hidden = !board.on;
+  $('boardBtn').classList.toggle('on', !!board.on);
+  $('boardCm').textContent = `${r2(board.w / 10)} × ${r2(board.h / 10)} cm`;
+  const active = document.activeElement;
+  for (const [id, k] of [['boardW', 'w'], ['boardH', 'h'], ['boardX', 'x'], ['boardY', 'y']]) {
+    const el = $(id);
+    if (el !== active) el.value = r2(board[k]);
+  }
+  $('boardLink').checked = board.link !== false;
+  $('center').textContent = board.on ? 'En tabla' : 'Centrar';
+  $('center').title = board.on ? 'Centrar pieza en la tabla de madera' : 'Centrar pieza en la mesa';
+  $('tbCenter').title = $('center').title;
+  const w = $('boardWarn');
+  if (outsideBoard(curSheet)) {
+    w.textContent = '⚠ Parte del diseño sobresale de la tabla de madera';
+    w.hidden = false;
+  } else if (boardOverhangsBed()) {
+    w.textContent = `La tabla sobresale del recorrido (${cfg.bedW} × ${cfg.bedH} mm); graba dentro de la zona clara`;
+    w.hidden = false;
+  } else {
+    w.hidden = true;
+  }
+}
+function setBoardPos(nx, ny) {
+  const dx = r2(nx) - board.x, dy = r2(ny) - board.y;
+  if (!dx && !dy) return;
+  board.x = r2(nx); board.y = r2(ny);
+  if (board.link !== false) {
+    for (const o of sheetObjs(curSheet)) if (!o.fixed && !o.on) moveObj(o, dx, dy);
+    updateBacks();
+  }
+  saveCfg();
+  if (board.link !== false) invalidateJob();
+}
+
 function sync() {
   syncSheetsBar();
   syncTree();
   syncToolbar();
+  syncBoardUI();
   ui();
   $('none').hidden = !!sel;
   $('props').hidden = !sel;
@@ -889,7 +995,7 @@ const act = fn => guard(() => {
   invalidateJob();
   refresh();
 });
-$('center').onclick = act(o => setObjCenter(o, cfg.bedW / 2, cfg.bedH / 2));
+$('center').onclick = act(o => setObjCenter(o, board.on ? board.x + board.w / 2 : cfg.bedW / 2, board.on ? board.y + board.h / 2 : cfg.bedH / 2));
 $('toHead').onclick = act(o => { ready(); placeAnchor(o, g.status.x, g.status.y); });
 $('flip').onclick = act(o => { if (o.type !== 'panel') o.flip = !o.flip; });
 $('dup').onclick = () => {
@@ -958,19 +1064,103 @@ $('tbDel').onclick = () => $('del').click();
 $('undoBtn').onclick = undo;
 $('redoBtn').onclick = redo;
 
+// ---------- Tabla de madera ----------
+function toggleBoard(on) {
+  pushUndo();
+  board.on = on;
+  saveCfg();
+  sync();
+  draw();
+  if (activeTab === 'preview') drawPreview();
+}
+$('boardOn').onchange = () => toggleBoard($('boardOn').checked);
+$('boardBtn').onclick = () => toggleBoard(!board.on);
+$('boardLink').onchange = () => { board.link = $('boardLink').checked; saveCfg(); };
+
+for (const [id, k] of [['boardW', 'w'], ['boardH', 'h'], ['boardX', 'x'], ['boardY', 'y']]) {
+  const el = $(id);
+  bindEditUndo(el);
+  el.oninput = () => {
+    const v = +el.value;
+    if (el.value === '' || !Number.isFinite(v)) return;
+    if ((k === 'w' || k === 'h') && (v < 10 || v > 1000)) return;
+    if (!preEditSnap) preEditSnap = snapshot();
+    editDirty = true;
+    if (k === 'x') setBoardPos(v, board.y);
+    else if (k === 'y') setBoardPos(board.x, v);
+    else { board[k] = r2(v); saveCfg(); }
+    sync(); draw();
+    if (activeTab === 'preview') drawPreview();
+  };
+  el.onblur = () => setTimeout(sync);
+}
+$('boardZero').onclick = () => { pushUndo(); setBoardPos(0, 0); sync(); draw(); };
+$('boardCenter').onclick = () => {
+  pushUndo();
+  setBoardPos((cfg.bedW - board.w) / 2, (cfg.bedH - board.h) / 2);
+  sync(); draw();
+};
+$('boardRot').onclick = () => {
+  pushUndo();
+  const cx = board.x + board.w / 2, cy = board.y + board.h / 2;
+  const nw = board.h, nh = board.w;
+  board.w = nw; board.h = nh;
+  board.x = r2(Math.max(0, cx - nw / 2));
+  board.y = r2(Math.max(0, cy - nh / 2));
+  saveCfg(); sync(); draw();
+  if (activeTab === 'preview') drawPreview();
+};
+$('boardToHead').onclick = guard(() => {
+  ready();
+  pushUndo();
+  setBoardPos(g.status.x, g.status.y);
+  sync(); draw();
+});
+$('boardCenterHead').onclick = guard(() => {
+  ready();
+  pushUndo();
+  setBoardPos(g.status.x - board.w / 2, g.status.y - board.h / 2);
+  sync(); draw();
+});
+$('boardFrame').onclick = guard(async () => {
+  ready();
+  if (!board.on) throw new Error('Activa primero la tabla de madera');
+  const x0 = Math.max(0, board.x), y0 = Math.max(0, board.y);
+  const x1 = Math.min(cfg.bedW, board.x + board.w), y1 = Math.min(cfg.bedH, board.y + board.h);
+  if (x1 <= x0 || y1 <= y0) throw new Error('La tabla está fuera del área alcanzable por el láser');
+  if (x0 !== board.x || y0 !== board.y || x1 !== board.x + board.w || y1 !== board.y + board.h) {
+    toast('La tabla sobresale del recorrido: encuadrando la zona alcanzable');
+  }
+  const s = Math.round(cfg.fp / 100 * (g.settings[30] || 1000));
+  const p = (x, y) => `X${x.toFixed(2)} Y${y.toFixed(2)}`;
+  await execute(['G21', 'G90', 'M5 S0', `G0 ${p(x0, y0)}`, `M3 S${s}`, `G1 F3000 ${p(x1, y0)}`, `G1 ${p(x1, y1)}`, `G1 ${p(x0, y1)}`, `G1 ${p(x0, y0)}`, 'M5 S0']);
+});
+
 // ---------- Mesa (Preparar) con zoom y desplazamiento ----------
 const cv = $('bed'), ctx = cv.getContext('2d');
 const V = { k: 1, x: 0, y: 0 }, cam = { zoom: 1, panX: 0, panY: 0 };
 let drag = null, dragMoved = false, preDragSnap = null, timer, raf, spaceDown = false;
+let boardHandle = null;
 const sx = x => V.x + x * V.k, sy = y => V.y + (cfg.bedH - y) * V.k;
+
+function viewBounds() {
+  const x0 = board.on ? Math.min(0, board.x) : 0;
+  const y0 = board.on ? Math.min(0, board.y) : 0;
+  const x1 = board.on ? Math.max(cfg.bedW, board.x + board.w) : cfg.bedW;
+  const y1 = board.on ? Math.max(cfg.bedH, board.y + board.h) : cfg.bedH;
+  return { x0, y0, x1, y1, w: Math.max(10, x1 - x0), h: Math.max(10, y1 - y0) };
+}
 
 function computeBedView(W, H, cObj, outV, padL = 96, padR = 26, padT = 38, padB = 64) {
   const usableW = Math.max(40, W - padL - padR);
   const usableH = Math.max(40, H - padT - padB);
-  const baseK = Math.max(0.1, Math.min(usableW / cfg.bedW, usableH / cfg.bedH));
+  const vb = viewBounds();
+  const baseK = Math.max(0.1, Math.min(usableW / vb.w, usableH / vb.h));
   outV.k = baseK * cObj.zoom;
-  outV.x = padL + (usableW - cfg.bedW * outV.k) / 2 + cObj.panX;
-  outV.y = padT + (usableH - cfg.bedH * outV.k) / 2 + cObj.panY;
+  const left = padL + (usableW - vb.w * outV.k) / 2 + cObj.panX;
+  const top = padT + (usableH - vb.h * outV.k) / 2 + cObj.panY;
+  outV.x = left - vb.x0 * outV.k;
+  outV.y = top + (vb.y1 - cfg.bedH) * outV.k;
   return baseK;
 }
 function resetBedCam() { cam.zoom = 1; cam.panX = 0; cam.panY = 0; draw(); }
@@ -1025,18 +1215,109 @@ function preview(o) {
   o.pv = p;
 }
 
-function drawGridAndBed(c, outV, W, H, dark) {
+function drawWoodPlank(c, rx, ry, rw, rh) {
+  c.save();
+  c.fillStyle = '#e9d3ad';
+  c.fillRect(rx, ry, rw, rh);
+  // Vetas suaves para distinguir la tabla del área metálica
+  c.beginPath();
+  c.rect(rx, ry, rw, rh);
+  c.clip();
+  c.strokeStyle = 'rgba(140, 96, 46, 0.11)';
+  c.lineWidth = 1;
+  const step = Math.max(7, Math.min(18, rh / 9));
+  for (let y = ry + step * 0.6, i = 0; y < ry + rh; y += step, i++) {
+    c.beginPath();
+    c.moveTo(rx, y);
+    c.bezierCurveTo(rx + rw * 0.33, y + (i % 2 ? 2.5 : -2.5), rx + rw * 0.66, y + (i % 2 ? -2 : 2), rx + rw, y + (i % 3 - 1));
+    c.stroke();
+  }
+  c.restore();
+  c.strokeStyle = '#9c7848';
+  c.lineWidth = 1.5;
+  c.strokeRect(rx, ry, rw, rh);
+}
+
+function drawGridAndBed(c, outV, W, H, mode) {
+  // mode: 'prepare' | 'preview-dark' | 'preview-wood'
+  const dark = mode === 'preview-dark';
   const bx = outV.x, by = outV.y, bw = cfg.bedW * outV.k, bh = cfg.bedH * outV.k;
   const gx = x => outV.x + x * outV.k, gy = y => outV.y + (cfg.bedH - y) * outV.k;
-  c.fillStyle = dark ? '#1a1e22' : '#e9d3ad';
-  c.fillRect(bx, by, bw, bh);
-  c.strokeStyle = dark ? '#444b52' : '#9c835d';
-  c.lineWidth = 1;
-  c.strokeRect(bx, by, bw, bh);
+  if (mode === 'prepare') boardHandle = null;
+
+  if (dark) {
+    c.fillStyle = '#1a1e22';
+    c.fillRect(bx, by, bw, bh);
+    if (board.on) {
+      const wx = gx(board.x), wy = gy(board.y + board.h), ww = board.w * outV.k, wh = board.h * outV.k;
+      c.fillStyle = 'rgba(233, 211, 173, 0.08)';
+      c.fillRect(wx, wy, ww, wh);
+      c.strokeStyle = '#cfa368';
+      c.lineWidth = 1.4;
+      c.setLineDash([6, 4]);
+      c.strokeRect(wx, wy, ww, wh);
+      c.setLineDash([]);
+      c.font = '11px "Segoe UI"';
+      c.fillStyle = '#e2be8a';
+      c.textAlign = 'left';
+      c.fillText(`Tabla ${r2(board.w)} × ${r2(board.h)} mm`, wx + 6, wy + 14);
+    }
+    c.strokeStyle = '#444b52';
+    c.lineWidth = 1;
+    c.strokeRect(bx, by, bw, bh);
+  } else if (board.on) {
+    // Rejilla metálica de la máquina + tabla de madera colocada encima
+    c.fillStyle = '#1e2227';
+    c.fillRect(bx, by, bw, bh);
+    const wx = gx(board.x), wy = gy(board.y + board.h), ww = board.w * outV.k, wh = board.h * outV.k;
+    drawWoodPlank(c, wx, wy, ww, wh);
+
+    // Oscurecer la parte de la tabla que quede fuera del recorrido alcanzable (0..bedW, 0..bedH)
+    if (boardOverhangsBed()) {
+      c.save();
+      c.beginPath();
+      c.rect(wx, wy, ww, wh);
+      c.rect(bx, by + bh, bw, -bh); // agujero interior en sentido inverso
+      c.fillStyle = 'rgba(24, 28, 32, 0.45)';
+      c.fill('evenodd');
+      c.restore();
+    }
+
+    c.save();
+    c.strokeStyle = '#68727c';
+    c.lineWidth = 1.2;
+    c.setLineDash([6, 4]);
+    c.strokeRect(bx, by, bw, bh);
+    c.restore();
+
+    if (mode === 'prepare') {
+      const label = `✥ Tabla ${r2(board.w)} × ${r2(board.h)} mm`;
+      c.save();
+      c.font = '600 11px "Segoe UI"';
+      const tw = Math.ceil(c.measureText(label).width) + 12, th = 20;
+      const hx = wx + 6, hy = wy + 6;
+      c.fillStyle = 'rgba(46, 33, 18, 0.82)';
+      c.strokeStyle = '#c89b5c';
+      c.lineWidth = 1;
+      c.beginPath();
+      c.roundRect(hx, hy, tw, th, 4);
+      c.fill();
+      c.stroke();
+      c.fillStyle = '#ffe7c2';
+      c.textAlign = 'left';
+      c.textBaseline = 'middle';
+      c.fillText(label, hx + 6, hy + th / 2);
+      c.restore();
+      boardHandle = { x: hx, y: hy, w: tw, h: th };
+    }
+  } else {
+    drawWoodPlank(c, bx, by, bw, bh);
+  }
 
   c.font = '11px "Segoe UI"'; c.lineWidth = 1;
-  const minor = dark ? '#ffffff0a' : '#0000000e';
-  const major = dark ? '#ffffff1f' : '#00000028';
+  const onDarkGrid = dark || board.on;
+  const minor = onDarkGrid ? '#ffffff0d' : '#0000000e';
+  const major = onDarkGrid ? '#ffffff22' : '#00000028';
   const labelCol = '#a3adb5';
   const step = outV.k < 1.2 ? 50 : 10;
   const rule = (n, a, b, label) => {
@@ -1062,7 +1343,7 @@ function paint() {
   computeBedView(W, H, cam, V);
   $('zoomVal').textContent = `${Math.round(cam.zoom * 100)} %`;
 
-  drawGridAndBed(ctx, V, W, H, false);
+  drawGridAndBed(ctx, V, W, H, 'prepare');
 
   const cur = sheetObjs(curSheet);
   // Dibujar paneles primero y las imágenes encima
@@ -1137,6 +1418,13 @@ const corner = (x, y) => sel && sel.type !== 'panel' && (sel.sheet || 0) === cur
   ? corners(box(sel)).findIndex(([a, b]) => Math.abs(a - x) * V.k < 10 && Math.abs(b - y) * V.k < 10)
   : -1;
 
+function hitBoardHandle(e) {
+  if (!board.on || !boardHandle) return false;
+  const r = cv.getBoundingClientRect();
+  const px = e.clientX - r.left, py = e.clientY - r.top;
+  return px >= boardHandle.x && px <= boardHandle.x + boardHandle.w && py >= boardHandle.y && py <= boardHandle.y + boardHandle.h;
+}
+
 function wheelZoom(e, canvasEl, camObj, outV, redraw, padArgs) {
   e.preventDefault();
   const r = canvasEl.getBoundingClientRect();
@@ -1148,10 +1436,11 @@ function wheelZoom(e, canvasEl, camObj, outV, redraw, padArgs) {
   camObj.zoom = Math.max(0.25, Math.min(25, camObj.zoom * factor));
   const [padL, padR, padT, padB] = padArgs;
   const usableW = Math.max(40, W - padL - padR), usableH = Math.max(40, H - padT - padB);
-  const baseK = Math.max(0.1, Math.min(usableW / cfg.bedW, usableH / cfg.bedH));
+  const vb = viewBounds();
+  const baseK = Math.max(0.1, Math.min(usableW / vb.w, usableH / vb.h));
   const newK = baseK * camObj.zoom;
-  const cx0 = padL + (usableW - cfg.bedW * newK) / 2;
-  const cy0 = padT + (usableH - cfg.bedH * newK) / 2;
+  const cx0 = padL + (usableW - vb.w * newK) / 2 - vb.x0 * newK;
+  const cy0 = padT + (usableH - vb.h * newK) / 2 + (vb.y1 - cfg.bedH) * newK;
   camObj.panX = mx - cx0 - mmX * newK;
   camObj.panY = my - cy0 - (cfg.bedH - mmY) * newK;
   redraw();
@@ -1169,7 +1458,15 @@ cv.onpointerdown = e => {
     return;
   }
   if (e.button !== 0) return;
-  const [x, y] = toMm(e), c = corner(x, y);
+  const [x, y] = toMm(e);
+  if (hitBoardHandle(e)) {
+    preDragSnap = snapshot();
+    dragMoved = false;
+    drag = { board: true, sx: x, sy: y, bx: board.x, by: board.y };
+    cv.style.cursor = 'move';
+    return;
+  }
+  const c = corner(x, y);
   preDragSnap = snapshot();
   dragMoved = false;
   if (c >= 0) {
@@ -1190,11 +1487,17 @@ cv.onpointermove = e => {
   const [x, y] = toMm(e);
   if (!drag) {
     if (spaceDown) { cv.style.cursor = 'grab'; return; }
+    if (hitBoardHandle(e)) { cv.style.cursor = 'move'; return; }
     const c = corner(x, y);
     cv.style.cursor = c >= 0 ? (c % 2 ? 'nwse-resize' : 'nesw-resize') : hit(x, y) ? 'move' : 'default';
     return;
   }
   dragMoved = true;
+  if (drag.board) {
+    setBoardPos(Math.round((drag.bx + x - drag.sx) * 10) / 10, Math.round((drag.by + y - drag.sy) * 10) / 10);
+    sync(); draw();
+    return;
+  }
   if (drag.fix) {
     const [fx, fy] = drag.fix;
     const kx = Math.max(0, drag.right ? x - fx : fx - x) / drag.b.w;
@@ -1289,10 +1592,11 @@ function paintPreview() {
 
   computeBedView(W, H, pvCam, PV, 46, 26, 40, 70);
   $('pvZoomVal').textContent = `${Math.round(pvCam.zoom * 100)} %`;
-  drawGridAndBed(pvCtx, PV, W, H, true);
+  drawGridAndBed(pvCtx, PV, W, H, pvColorMode === 'wood' ? 'preview-wood' : 'preview-dark');
 
   if (preparedTp && preparedTp.count > 0) {
-    const off = pvRenderer.render(preparedTp, pvStep, w, h, D, PV, cfg.bedH, pvColorMode, pvShowRapids);
+    const showRap = pvColorMode === 'wood' ? false : pvShowRapids;
+    const off = pvRenderer.render(preparedTp, pvStep, w, h, D, PV, cfg.bedH, pvColorMode, showRap);
     pvCtx.save();
     pvCtx.setTransform(1, 0, 0, 1, 0, 0);
     pvCtx.drawImage(off, 0, 0);
@@ -1410,18 +1714,20 @@ $('pvSlider').oninput = () => {
   updatePvInfo();
   drawPreview();
 };
-$('pvModeOp').onclick = () => {
-  pvColorMode = 'op';
-  $('pvModeOp').classList.add('on'); $('pvModePwr').classList.remove('on');
-  $('pvLegendOp').hidden = false; $('pvLegendPwr').hidden = true;
+function setPvMode(mode) {
+  pvColorMode = mode;
+  $('pvModeOp').classList.toggle('on', mode === 'op');
+  $('pvModePwr').classList.toggle('on', mode === 'power');
+  $('pvModeWood').classList.toggle('on', mode === 'wood');
+  $('pvLegendOp').hidden = mode !== 'op';
+  $('pvLegendPwr').hidden = mode !== 'power';
+  $('pvLegendWood').hidden = mode !== 'wood';
+  $('pvRapids').parentElement.hidden = mode === 'wood';
   drawPreview();
-};
-$('pvModePwr').onclick = () => {
-  pvColorMode = 'power';
-  $('pvModePwr').classList.add('on'); $('pvModeOp').classList.remove('on');
-  $('pvLegendOp').hidden = true; $('pvLegendPwr').hidden = false;
-  drawPreview();
-};
+}
+$('pvModeOp').onclick = () => setPvMode('op');
+$('pvModePwr').onclick = () => setPvMode('power');
+$('pvModeWood').onclick = () => setPvMode('wood');
 $('pvRapids').onchange = () => { pvShowRapids = $('pvRapids').checked; drawPreview(); };
 
 pvCv.addEventListener('wheel', e => wheelZoom(e, pvCv, pvCam, PV, drawPreview, [46, 26, 40, 70]), { passive: false });
@@ -1488,8 +1794,8 @@ function populateBoxDialog() {
 
   $('bxMatW').max = cfg.bedW;
   $('bxMatH').max = cfg.bedH;
-  $('bxMatW').value = cfg.bedW;
-  $('bxMatH').value = cfg.bedH;
+  $('bxMatW').value = board.on ? Math.min(cfg.bedW, board.w) : cfg.bedW;
+  $('bxMatH').value = board.on ? Math.min(cfg.bedH, board.h) : cfg.bedH;
   $('bxExplode').value = 0;
 
   // Imágenes disponibles en el proyecto (sin duplicar grabados ya pegados)
@@ -1710,6 +2016,7 @@ $('saveP').onclick = guard(() => {
   save(base() + '.laser', JSON.stringify({
     v: 2,
     sheetCount: totalSheetsCount(),
+    board: { ...board },
     objs: objs.map(cloneObjData),
   }));
 });
@@ -1755,6 +2062,7 @@ $('fileP').onchange = guard(async e => {
     objs = n;
     curSheet = 0;
     sheetCount = Math.max(1, parsed.sheetCount || 1, maxUsedSheet() + 1);
+    if (parsed.board) { board = { ...defaultBoard(), ...parsed.board }; saveCfg(); }
     preparedJob = null; preparedTp = null; jobStale = false;
     pvRenderer.reset();
     sel = sheetObjs(0)[0] || objs[0] || null;
@@ -1781,9 +2089,10 @@ for (const k of ['watt', 'bedW', 'bedH', 'fp', 'air']) {
     if (k === 'air') cfg[k] = i.checked;
     else if (k === 'watt') cfg[k] = i.value;
     else { if (i.value !== '') cfg[k] = Math.min(+i.max, Math.max(+i.min, +i.value)); i.value = cfg[k]; }
-    localStorage.laserCfg = JSON.stringify(cfg);
+    saveCfg();
     presets();
     if (k === 'bedW' || k === 'bedH' || k === 'air') invalidateJob();
+    syncBoardUI();
     draw();
     if (activeTab === 'preview') drawPreview();
   };

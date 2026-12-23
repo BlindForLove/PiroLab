@@ -19,7 +19,10 @@ export class Grbl {
     this.buf = ''; this.dec = new TextDecoder();
     this.queue = []; this.sent = []; this.used = 0;
     this.job = null; this.settings = {}; this.wco = [0, 0];
-    this.status = { state: '?', x: 0, y: 0 };
+    this.status = { state: '?', x: 0, y: 0, fs: [0, 0], ov: [100, 100, 100] };
+    this.ov = { feed: 100, rapid: 100, power: 100 };
+    this.wantOv = { feed: 100, power: 100 };
+    this._ovT = null;
     this.homed = false; this.closed = false;
     transport.onData = d => this._data(d);
     transport.onClose = () => this._closed();
@@ -34,7 +37,49 @@ export class Grbl {
     try { await Promise.race([this.cmd('$$'), late]); } finally { clearTimeout(timer); }
   }
 
-  rt(c) { if (!this.closed) this.t.write(typeof c === 'number' ? Uint8Array.of(c) : enc.encode(c)); }
+  rt(c) {
+    if (this.closed) return;
+    this.t.write(typeof c === 'number' ? Uint8Array.of(c) : c instanceof Uint8Array ? c : enc.encode(c));
+  }
+
+  // Ajuste en vivo (10..200 %) de velocidad ('feed') o potencia ('power') en pleno trabajo.
+  // GRBL 1.1 usa banderas de un bit por ciclo: se envían espaciadas para no perder pulsos.
+  setOverride(kind, pct) {
+    const v = Math.max(10, Math.min(200, Math.round(pct)));
+    if (kind !== 'feed' && kind !== 'power') return v;
+    this.wantOv[kind] = v;
+    this._kickOv();
+    return v;
+  }
+  resetOverrides() {
+    this.wantOv.feed = 100; this.wantOv.power = 100;
+    this._kickOv();
+  }
+  _kickOv() {
+    if (this.closed || this._ovT) return;
+    const step = () => {
+      this._ovT = null;
+      if (this.closed) return;
+      const bytes = [];
+      const one = (k, rst, p10, m10, p1, m1) => {
+        const w = this.wantOv[k], c = this.ov[k];
+        if (w === c) return;
+        if (w === 100) { bytes.push(rst); this.ov[k] = 100; return; }
+        const d = w - c;
+        if (d >= 10) { bytes.push(p10); this.ov[k] = Math.min(200, c + 10); }
+        else if (d <= -10) { bytes.push(m10); this.ov[k] = Math.max(10, c - 10); }
+        else if (d > 0) { bytes.push(p1); this.ov[k] = Math.min(200, c + 1); }
+        else { bytes.push(m1); this.ov[k] = Math.max(10, c - 1); }
+      };
+      one('feed', 0x90, 0x91, 0x92, 0x93, 0x94);
+      one('power', 0x99, 0x9a, 0x9b, 0x9c, 0x9d);
+      if (bytes.length) this.rt(Uint8Array.from(bytes));
+      if (this.ov.feed !== this.wantOv.feed || this.ov.power !== this.wantOv.power) {
+        this._ovT = setTimeout(step, 35);
+      }
+    };
+    step();
+  }
 
   // Envía una línea y espera su "ok"
   cmd(line) {
@@ -61,6 +106,7 @@ export class Grbl {
   run(lines) {
     if (this.job || this.queue.length || this.sent.length) return Promise.reject(new Error('La máquina está ocupada'));
     if (this.closed) return Promise.reject(new Error('Sin conexión'));
+    this._kickOv();
     return new Promise((ok, no) => {
       this.job = { lines, i: 0, acked: 0, ok, no, t0: Date.now() };
       this._pump();
@@ -79,6 +125,8 @@ export class Grbl {
       await new Promise(r => setTimeout(r, 400));
     } else this.homed = false;
     if (this.manual) this.homed = false; // el reinicio borra el origen manual
+    this.ov = { feed: 100, rapid: 100, power: 100 };
+    clearTimeout(this._ovT); this._ovT = null;
     this.rt(0x18);
   }
 
@@ -93,7 +141,7 @@ export class Grbl {
 
   _closed() {
     if (this.closed) return;
-    this.closed = true; clearInterval(this.poll);
+    this.closed = true; clearInterval(this.poll); clearTimeout(this._ovT); this._ovT = null;
     this._abort(new Error('Se ha perdido la conexión con la máquina'));
     this.on.close?.();
   }
@@ -129,10 +177,13 @@ export class Grbl {
       this.homed = false;
       this._abort(new Error(`Alarma ${m[1]}: ${ALARMS[m[1]] || 'consulta el manual'}`));
       this.on.alarm?.(+m[1]);
-    } else if (/^Grbl /i.test(s) && (this.job || this.sent.length || this.queue.length)) {
-      // Reinicio inesperado: lo que hubiera en el búfer se ha perdido
-      this.homed = false;
-      this._abort(new Error('La máquina se ha reiniciado'));
+    } else if (/^Grbl /i.test(s)) {
+      this.ov = { feed: 100, rapid: 100, power: 100 };
+      if (this.job || this.sent.length || this.queue.length) {
+        // Reinicio inesperado: lo que hubiera en el búfer se ha perdido
+        this.homed = false;
+        this._abort(new Error('La máquina se ha reiniciado'));
+      }
     }
   }
 
@@ -162,6 +213,17 @@ export class Grbl {
       if (k === 'WCO') this.wco = v.split(',').map(Number);
       if (k === 'MPos') mpos = v.split(',').map(Number);
       if (k === 'WPos') wpos = v.split(',').map(Number);
+      if (k === 'FS') st.fs = v.split(',').map(Number);
+      if (k === 'Ov') {
+        const ov = v.split(',').map(Number);
+        if (ov.length >= 3) {
+          st.ov = ov;
+          if (!this._ovT) {
+            this.ov.feed = ov[0]; this.ov.rapid = ov[1]; this.ov.power = ov[2];
+            if (ov[0] !== this.wantOv.feed || ov[2] !== this.wantOv.power) this._kickOv();
+          }
+        }
+      }
     }
     if (wpos) [st.x, st.y] = wpos;
     else if (mpos) { st.x = mpos[0] - this.wco[0]; st.y = mpos[1] - this.wco[1]; }
@@ -195,7 +257,7 @@ export async function openSerial(port) {
 
 // ---------- Máquina simulada ----------
 export function simulator({ speedup = 1 } = {}) {
-  let x = 0, y = 0, busy = false, rx = [], cur = '', hold = false, alarm = true, dead = false, f = 1000, rel = false, g0 = true, rxBytes = 0;
+  let x = 0, y = 0, busy = false, rx = [], cur = '', hold = false, alarm = true, dead = false, f = 1000, sp = 0, ovF = 100, ovS = 100, rel = false, g0 = true, rxBytes = 0;
   const say = s => setTimeout(() => !dead && t.onData?.(enc.encode(s + '\r\n')), 0);
   const step = async () => {
     if (busy) return; busy = true;
@@ -212,11 +274,14 @@ export function simulator({ speedup = 1 } = {}) {
         t.log?.push(l);
         const r0 = rel; if (/G91/.test(s)) rel = true; if (/G90/.test(s)) rel = false;
         if (/G0\b/.test(s)) g0 = true; if (/G1\b/.test(s)) g0 = false;
+        if (/M5|M2\b/.test(s)) sp = 0;
         const g = k => { const m = new RegExp(k + '(-?[\\d.]+)').exec(s); return m ? +m[1] : null; };
         const F = g('F') || f; if (!jog) f = F;
+        const S = g('S'); if (S !== null) sp = S;
         const X = g('X'), Y = g('Y'), nx = X === null ? x : rel ? x + X : X, ny = Y === null ? y : rel ? y + Y : Y;
+        const effF = g0 && !jog ? 7000 : F * (jog ? 1 : ovF / 100);
         if (jog && (nx < -0.001 || ny < -0.001 || nx > 200.001 || ny > 150.001)) res = 'error:15';
-        else { wait = Math.hypot(nx - x, ny - y) / (g0 && !jog ? 7000 : F) * 60000; x = nx; y = ny; }
+        else { wait = Math.hypot(nx - x, ny - y) / effF * 60000; x = nx; y = ny; }
         if (jog) rel = r0;
       }
       owed += wait / speedup;
@@ -227,15 +292,32 @@ export function simulator({ speedup = 1 } = {}) {
     busy = false;
   };
   let owed = 0;
+  const clampOv = v => Math.max(10, Math.min(200, v));
   const t = {
     gen: 0, log: null, maxRx: 0,
+    get overrides() { return { feed: ovF, power: ovS }; },
     write(d) {
       for (const b of d) {
         const c = String.fromCharCode(b);
-        if (c === '?') say(`<${alarm ? 'Alarm' : hold ? 'Hold:0' : rx.length ? 'Run' : 'Idle'}|MPos:${x.toFixed(3)},${y.toFixed(3)},0.000|FS:0,0>`);
+        if (c === '?') {
+          const curF = rx.length && !hold ? Math.round(f * ovF / 100) : 0;
+          const curS = rx.length && !hold && !g0 ? Math.min(1000, Math.round(sp * ovS / 100)) : 0;
+          say(`<${alarm ? 'Alarm' : hold ? 'Hold:0' : rx.length ? 'Run' : 'Idle'}|MPos:${x.toFixed(3)},${y.toFixed(3)},0.000|FS:${curF},${curS}|Ov:${ovF},100,${ovS}>`);
+        }
         else if (c === '!') hold = rx.length > 0;
         else if (c === '~') hold = false;
-        else if (b === 0x18) { t.gen++; rx = []; cur = ''; rxBytes = 0; hold = false; say("Grbl 1.1f ['$' for help]"); }
+        else if (b === 0x18) { t.gen++; rx = []; cur = ''; rxBytes = 0; hold = false; ovF = 100; ovS = 100; sp = 0; say("Grbl 1.1f ['$' for help]"); }
+        else if (b === 0x90) ovF = 100;
+        else if (b === 0x91) ovF = clampOv(ovF + 10);
+        else if (b === 0x92) ovF = clampOv(ovF - 10);
+        else if (b === 0x93) ovF = clampOv(ovF + 1);
+        else if (b === 0x94) ovF = clampOv(ovF - 1);
+        else if (b === 0x99) ovS = 100;
+        else if (b === 0x9a) ovS = clampOv(ovS + 10);
+        else if (b === 0x9b) ovS = clampOv(ovS - 10);
+        else if (b === 0x9c) ovS = clampOv(ovS + 1);
+        else if (b === 0x9d) ovS = clampOv(ovS - 1);
+        else if (b >= 0x80) { /* otros comandos en tiempo real */ }
         else if (c === '\n') { rx.push(cur); cur = ''; rxBytes++; step(); }
         else { cur += c; rxBytes++; }
         t.maxRx = Math.max(t.maxRx, rxBytes);

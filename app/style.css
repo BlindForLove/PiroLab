@@ -360,6 +360,8 @@ details.sec[open] > summary::before { content: "▾"; }
 }
 #vbar #add { color: var(--acc); }
 #vbar #boxBtn { color: var(--acc); }
+#vbar #boardBtn { color: #e2b879; }
+#vbar #boardBtn.on { background: #433722; border-color: var(--acc); color: var(--acc); }
 .vsep { height: 1px; background: var(--line); margin: 2px 3px; }
 
 .zoom-ctl {
@@ -378,6 +380,24 @@ details.sec[open] > summary::before { content: "▾"; }
 }
 .zoom-ctl span { color: var(--dim); min-width: 38px; text-align: right; }
 .zoom-ctl button { padding: 2px 8px; font-size: 12px; }
+
+.board-warn {
+  position: absolute;
+  top: 12px;
+  left: 58px;
+  right: 150px;
+  width: fit-content;
+  max-width: calc(100% - 216px);
+  margin: 0 auto;
+  background: #3d2e12eb;
+  border: 1px solid var(--acc);
+  color: #ffe2a8;
+  border-radius: 5px;
+  padding: 4px 10px;
+  font-size: 12px;
+  z-index: 4;
+  pointer-events: none;
+}
 
 #tip {
   position: absolute;
@@ -564,6 +584,7 @@ details.sec[open] > summary::before { content: "▾"; }
   border-radius: 4px;
   border: 1px solid var(--line);
 }
+.seg.seg3 { grid-template-columns: 1fr 1fr 1fr; }
 .seg button {
   background: transparent;
   border: 0;
@@ -668,6 +689,19 @@ fieldset.card legend + * { clear: both; }
 #job .row label { flex: none; }
 #fp { width: 58px; }
 progress { width: 100%; margin-top: 10px; accent-color: var(--acc); height: 10px; }
+.live-ov {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ov-row { display: flex; flex-direction: column; gap: 4px; }
+.ov-row strong.mod { color: var(--acc); }
+.ov-ctl { display: flex; align-items: center; gap: 6px; }
+.ov-ctl input[type=range] { flex: 1; }
+.ov-ctl button, .mini-btn { padding: 2px 7px; font-size: 11px; flex: none; }
 #log {
   height: 200px;
   overflow: auto;

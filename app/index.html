@@ -27,7 +27,7 @@
   </nav>
 
   <div class="tb-right">
-    <span id="topProgress" class="top-prog" hidden></span>
+    <button type="button" id="topProgress" class="top-prog" hidden title="Abrir control de máquina y ajuste en vivo"></button>
     <button id="prep" class="main" title="Calcula el recorrido real de la hoja actual">Preparar hoja</button>
     <button id="run" class="main" hidden title="Graba el recorrido preparado de la hoja actual">Grabar</button>
     <button id="stop" title="Parada inmediata de la máquina">PARAR</button>
@@ -201,6 +201,9 @@
       <button type="button" id="boxBtn" title="Crear caja con dientes">
         <svg viewBox="0 0 20 20"><path d="M10 2.5L17 6.3v7.4L10 17.5 3 13.7V6.3L10 2.5z"/><path d="M3 6.3L10 10l7-3.7M10 10v7.5"/></svg>
       </button>
+      <button type="button" id="boardBtn" title="Colocar tabla de madera a medida en la mesa">
+        <svg viewBox="0 0 20 20"><rect x="2.5" y="4.5" width="15" height="11" rx="1.4"/><path d="M2.5 8.2h15M2.5 11.8h15"/></svg>
+      </button>
       <span class="vsep"></span>
       <button type="button" id="tbCenter" title="Centrar pieza en la mesa">
         <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="3.5"/><path d="M10 2.5v3M10 14.5v3M2.5 10h3M14.5 10h3"/></svg>
@@ -231,6 +234,8 @@
       <button type="button" id="fitBed" title="Ajustar toda la mesa a la pantalla">Ver todo</button>
     </div>
 
+    <div id="boardWarn" class="board-warn" hidden></div>
+
     <div id="tip">Rueda: zoom · Espacio + arrastrar: mover vista · Doble clic: llevar el cabezal</div>
 
     <div id="sheetsBar" aria-label="Hojas del proyecto">
@@ -243,6 +248,32 @@
     <div class="side-block tree-block">
       <div class="side-title">Piezas por hoja</div>
       <div id="list"></div>
+    </div>
+
+    <div class="side-block">
+      <div class="lbl-row" style="margin-bottom:6px">
+        <label class="chk" style="font-weight:700"><input id="boardOn" type="checkbox"> Tabla de madera</label>
+        <span id="boardCm" class="badge"></span>
+      </div>
+      <div id="boardBody" hidden>
+        <div class="grid">
+          <label>Ancho mm <input id="boardW" type="number" min="10" max="1000" step="1"></label>
+          <label>Fondo mm <input id="boardH" type="number" min="10" max="1000" step="1"></label>
+          <label>X mm <input id="boardX" type="number" min="-500" max="1000" step="0.5"></label>
+          <label>Y mm <input id="boardY" type="number" min="-500" max="1000" step="0.5"></label>
+        </div>
+        <div class="row">
+          <button type="button" id="boardZero" title="Poner la esquina de la tabla en X 0, Y 0">En 0,0</button>
+          <button type="button" id="boardCenter" title="Centrar la tabla en el área de la máquina">Centrar</button>
+          <button type="button" id="boardRot" title="Intercambiar ancho y fondo de la tabla">Girar 90°</button>
+        </div>
+        <div class="row">
+          <button type="button" id="boardToHead" title="Coloca la esquina delantera-izquierda de la tabla donde está ahora el cabezal">Esquina al láser</button>
+          <button type="button" id="boardCenterHead" title="Coloca el centro de la tabla donde está ahora el cabezal">Centro al láser</button>
+        </div>
+        <button type="button" id="boardFrame" class="full" title="Recorre con el láser el contorno de la tabla para cuadrar la madera física">Encuadrar tabla</button>
+        <label class="chk" style="margin-top:7px;font-size:12px"><input id="boardLink" type="checkbox" checked> Mover piezas con la tabla</label>
+      </div>
     </div>
 
     <div class="side-block">
@@ -312,11 +343,13 @@
   <aside id="pvSide">
     <div class="side-block">
       <div class="side-title">Visualización</div>
-      <div class="seg" role="group" aria-label="Modo de color">
-        <button type="button" id="pvModeOp" class="on">Por operación</button>
-        <button type="button" id="pvModePwr">Por potencia</button>
+      <div class="seg seg3" role="group" aria-label="Modo de color">
+        <button type="button" id="pvModeOp" class="on">Operación</button>
+        <button type="button" id="pvModePwr">Potencia</button>
+        <button type="button" id="pvModeWood">En madera</button>
       </div>
       <label class="chk" style="margin-top:8px"><input id="pvRapids" type="checkbox" checked> Desplazamientos rápidos</label>
+      <p id="pvLegendWood" class="hint" hidden>Simula cómo queda el grabado y el corte sobre la madera.</p>
       <div id="pvLegendOp" class="legend">
         <span><i class="lg" style="background:#4db3ff"></i>Contorno</span>
         <span><i class="lg" style="background:#d8dce0"></i>Sombreado</span>
@@ -388,6 +421,29 @@
         </div>
         <progress id="bar" max="1" value="0" hidden></progress>
         <div id="eta" class="hint"></div>
+        <div class="live-ov">
+          <div class="lbl-row">
+            <span class="side-title" style="margin:0">Ajuste en directo</span>
+            <button type="button" id="ovReset" class="mini-btn" title="Volver velocidad y potencia al 100 % programado">Restablecer 100 %</button>
+          </div>
+          <div class="ov-row">
+            <div class="lbl-row"><span>Velocidad</span><strong id="ovFeedVal">100 %</strong></div>
+            <div class="ov-ctl">
+              <button type="button" data-ov="feed,-10">-10 %</button>
+              <input id="ovFeed" type="range" min="10" max="200" step="1" value="100" aria-label="Ajuste de velocidad en directo">
+              <button type="button" data-ov="feed,10">+10 %</button>
+            </div>
+          </div>
+          <div class="ov-row">
+            <div class="lbl-row"><span>Potencia</span><strong id="ovPowerVal">100 %</strong></div>
+            <div class="ov-ctl">
+              <button type="button" data-ov="power,-10">-10 %</button>
+              <input id="ovPower" type="range" min="10" max="200" step="1" value="100" aria-label="Ajuste de potencia en directo">
+              <button type="button" data-ov="power,10">+10 %</button>
+            </div>
+          </div>
+          <p class="hint" style="margin:4px 0 0">Modifica velocidad y potencia en mitad del grabado sin detener la máquina (10 % – 200 %).</p>
+        </div>
       </fieldset>
 
       <div class="card">

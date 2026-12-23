@@ -105,3 +105,20 @@ test('un error a mitad de trabajo lo detiene', async () => {
   await assert.rejects(g.run(['G1 X1F100', 'G1 X2']), /detenido/); // sin homing: error 9
   assert.match(e.message, /bloqueada/); g.close();
 });
+test('cambiar velocidad y potencia en mitad del trabajo sin parar ni llenar el búfer', async () => {
+  const [sim, g] = await connect({ speedup: 2 });
+  await g.home(); sim.log.length = 0;
+  const run = g.run(['G90', 'M4 S0', ...Array.from({ length: 40 }, (_, i) => `G1 X${(i % 2) * 30}S600F2000`)]);
+  await new Promise(r => setTimeout(r, 250));
+  g.setOverride('feed', 135);
+  g.setOverride('power', 78);
+  await new Promise(r => setTimeout(r, 450));
+  assert.deepEqual(sim.overrides, { feed: 135, power: 78 });
+  assert.deepEqual(g.status.ov, [135, 100, 78]);
+  g.resetOverrides();
+  await new Promise(r => setTimeout(r, 300));
+  assert.deepEqual(sim.overrides, { feed: 100, power: 100 });
+  await run;
+  assert.ok(sim.maxRx <= 128, `búfer ${sim.maxRx}`);
+  g.close();
+});

@@ -12,12 +12,24 @@ Programa de Windows para grabar y cortar con la láser **Genmitsu Kortek**. Conv
 ## Cómo se trabaja
 
 1. **Preparar:** añade imágenes o crea una caja, y colócalas en las hojas de madera.
-2. **Preparar hoja:** calcula el recorrido y abre la **vista previa**, donde puedes reproducirlo paso a paso y ver cuánto tarda. Lo que ves es exactamente lo que se graba.
-3. **Máquina:** conecta por USB, haz el homing, encuadra y pulsa **Grabar**. Al acabar una hoja, PiroLab pasa a la siguiente y te dice qué hacer.
+2. **Preparar hoja:** calcula el recorrido y abre la **vista previa**, donde puedes reproducirlo paso a paso, ver cuánto tarda o activar **En madera** para ver cómo queda quemado sobre tu tabla. Lo que ves es exactamente lo que se graba.
+3. **Máquina:** conecta por USB, haz el homing, encuadra y pulsa **Grabar**. Durante el grabado puedes subir o bajar la **velocidad y la potencia en directo** (del 10 % al 200 %) sin detener la máquina. Al acabar una hoja, PiroLab pasa a la siguiente y te dice qué hacer.
 
 ![Vista previa del recorrido](docs/previa.png)
 
 En cada hoja el orden es siempre contorno, sombreado, detalles y corte. El corte va al final porque la pieza puede soltarse.
+
+## Tabla de madera a medida
+
+![Colocar una tabla de madera y previsualizar encima](docs/tabla.png)
+
+Si trabajas con un retal o una tabla concreta (por ejemplo, **16 × 11 cm** o **11 × 16 cm**), activa **Tabla de madera**:
+
+- Pon sus medidas y colócala en cualquier sitio de la mesa arrastrando su etiqueta, escribiendo **X / Y** o llevando el cabezal a tu madera real y pulsando **Esquina al láser** o **Centro al láser** (sin depender de pegarla al 0,0 del homing).
+- Coloca la imagen encima, pulsa **En tabla** para centrarla sobre la madera y usa **Encuadrar tabla** para comprobar con el punto de luz dónde cae la tabla física. Si el diseño se sale de la madera, PiroLab te avisa.
+- En **Vista previa → En madera** ves el quemado real del recorrido directamente sobre tu tabla.
+
+![Vista previa del quemado sobre la madera](docs/madera.png)
 
 ## Contornos
 
@@ -78,6 +90,7 @@ No muevas el cartón entre los pasos 2 y 3. Si la pieza no entra o baila, cambia
 - **Encuadrar** dibuja el rectángulo que ocupará el trabajo. **Luz %** es la potencia del punto; con 0 va apagado.
 - Los ajustes de **Material** son los del manual de la Kortek (2,5, 5 y 10 W). Los del contorno marcado y el cartón son orientativos. Haz siempre una prueba.
 - Si no encuentra la máquina, cierra CutLabX e instala el driver CH340 de la tarjeta TF.
+- **Ajuste en directo:** en la pestaña **Máquina**, mientras graba, puedes variar la **velocidad** y la **potencia** entre el 10 % y el 200 % al instante sin parar el trabajo.
 - **Simular** permite probarlo todo sin máquina. **Exportar G-code** guarda un `.nc` por hoja para la tarjeta TF.
 
 ## Instalar

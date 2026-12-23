@@ -40,6 +40,16 @@ const PWR_COLORS = Array.from({ length: 32 }, (_, i) => {
   return `rgb(${r},${g},${b})`;
 });
 
+// Paleta de quemado sobre madera (0..31): tostado suave -> pirograbado oscuro
+const WOOD_COLORS = Array.from({ length: 32 }, (_, i) => {
+  const t = (i + 1) / 32;
+  const r = Math.round(115 - 78 * t);
+  const g = Math.round(68 - 50 * t);
+  const b = Math.round(30 - 23 * t);
+  const a = (0.16 + 0.78 * (t ** 0.85)).toFixed(3);
+  return `rgba(${r},${g},${b},${a})`;
+});
+
 // Parseo de una sola pasada sin asignaciones intermedias por línea.
 export function parseToolpath(lines, ops = [], sMax = 1000) {
   const n = lines.length;
@@ -185,28 +195,26 @@ export class ToolpathRenderer {
 
     let activeStyle = null;
     let activeRapid = false;
+    let activeWidth = 0;
     let segsInPath = 0;
 
     const flush = () => {
       if (segsInPath > 0) {
         ctx.stroke();
+        ctx.beginPath();
         segsInPath = 0;
       }
     };
 
-    const startStyle = (style, isRapid) => {
+    const startStyle = (style, isRapid, width) => {
       flush();
       activeStyle = style;
       activeRapid = isRapid;
+      activeWidth = width;
       ctx.beginPath();
       ctx.strokeStyle = style;
-      if (isRapid) {
-        ctx.lineWidth = 0.8;
-        ctx.setLineDash([4, 4]);
-      } else {
-        ctx.lineWidth = Math.max(1, Math.min(2.2, vk * 0.25));
-        ctx.setLineDash([]);
-      }
+      ctx.lineWidth = width;
+      ctx.setLineDash(isRapid ? [4, 4] : []);
     };
 
     const cpStep = this.cpStep;
@@ -219,10 +227,16 @@ export class ToolpathRenderer {
           continue;
         }
         const style = 'rgba(130, 145, 160, 0.45)';
-        if (activeStyle !== style || !activeRapid || segsInPath >= 4096) startStyle(style, true);
+        if (activeStyle !== style || !activeRapid || segsInPath >= 4096) startStyle(style, true, 0.8);
       } else {
-        const style = colorMode === 'power' ? PWR_COLORS[power[i] >> 3] : OP_COLOR[k];
-        if (activeStyle !== style || activeRapid || segsInPath >= 4096) startStyle(style, false);
+        const isWood = colorMode === 'wood';
+        const style = isWood
+          ? (k === KIND_CUT ? '#190b03' : WOOD_COLORS[power[i] >> 3])
+          : colorMode === 'power' ? PWR_COLORS[power[i] >> 3] : OP_COLOR[k];
+        const w = isWood
+          ? Math.max(0.55, vk * (k === KIND_CUT ? 0.24 : k === KIND_SHADE ? 0.105 : 0.18))
+          : Math.max(1, Math.min(2.2, vk * 0.25));
+        if (activeStyle !== style || activeRapid || activeWidth !== w || segsInPath >= 4096) startStyle(style, false, w);
       }
       const ax = vx + x0[i] * vk, ay = vy + (bedH - y0[i]) * vk;
       const bx = vx + x1[i] * vk, by = vy + (bedH - y1[i]) * vk;
