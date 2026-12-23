@@ -1,8 +1,42 @@
 {
   "name": "pirolab",
+  "productName": "PiroLab",
+  "version": "0.1.0",
+  "description": "Contorno, sombreado y corte láser a partir de imágenes",
+  "author": "BlindForLove",
   "private": true,
+  "main": "main.js",
   "scripts": {
-    "start": "node server.js",
-    "test": "node --test"
+    "start": "electron .",
+    "test": "node --test test/core.test.mjs",
+    "exe": "electron-builder --win nsis --publish never"
+  },
+  "build": {
+    "appId": "io.github.blindforlove.pirolab",
+    "directories": {
+      "app": "."
+    },
+    "files": [
+      "main.js",
+      "app/**"
+    ],
+    "electronLanguages": [
+      "es",
+      "en-US"
+    ],
+    "win": {
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "artifactName": "Instalar-PiroLab.exe",
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "differentialPackage": false
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
   }
 }

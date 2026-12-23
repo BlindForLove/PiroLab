@@ -183,9 +183,9 @@ function ui() {
 
 $('conn').onclick = guard(async () => {
   if (g) return g.close();
-  if (!navigator.serial) throw new Error('Abre el programa en Chrome o Edge para usar el USB');
+  if (!navigator.serial) throw new Error('El acceso al USB no está disponible');
   let port, t;
-  try { port = await navigator.serial.requestPort(); } catch { throw new Error('No has elegido puerto. Si no aparece ninguno, revisa el cable y el driver CH340.'); }
+  try { port = await navigator.serial.requestPort(); } catch { throw new Error('No se encuentra la máquina. Comprueba que está encendida, el cable USB y el driver CH340.'); }
   try { t = await openSerial(port); } catch { throw new Error('No se puede abrir el puerto. Cierra CutLabX u otro programa que lo esté usando.'); }
   await connect(t, false);
 });
@@ -235,7 +235,7 @@ const sendCmd = guard(async () => {
   const c = $('cmd').value.trim(); if (!c) return;
   $('cmd').value = ''; log('> ' + c); await g.cmd(c);
 });
-addEventListener('beforeunload', e => { if (busy) e.preventDefault(); });
+window.pirolabBusy = () => busy; // lo consulta main.js antes de cerrar
 
 // ---------- Panel de la pieza ----------
 function refresh() { sync(); draw(); later(); }
