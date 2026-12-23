@@ -12,7 +12,7 @@ export class BoxViewer3D {
     this.hasFramed = false;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x1b1f23);
+    this.scene.background = new THREE.Color(0x11141c);
 
     this.camera = new THREE.PerspectiveCamera(40, 1, 1, 5000);
     this.camera.up.set(0, 0, 1);
@@ -26,20 +26,20 @@ export class BoxViewer3D {
     this.controls.minDistance = 20;
     this.controls.maxDistance = 1500;
 
-    // Luces suaves para distinguir caras y dientes
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.72));
-    const key = new THREE.DirectionalLight(0xfff5e4, 0.95);
-    key.position.set(160, -210, 260);
+    // Iluminación cálida de estudio para resaltar la madera y los dientes sobre fondo oscuro
+    this.scene.add(new THREE.AmbientLight(0xf7f3ec, 0.68));
+    const key = new THREE.DirectionalLight(0xfff0d8, 1.08);
+    key.position.set(165, -215, 265);
     this.scene.add(key);
-    const fill = new THREE.DirectionalLight(0xcfdfff, 0.45);
-    fill.position.set(-180, 190, 120);
+    const fill = new THREE.DirectionalLight(0xc2d6ff, 0.48);
+    fill.position.set(-185, 190, 130);
     this.scene.add(fill);
-    const bottom = new THREE.DirectionalLight(0xffffff, 0.25);
-    bottom.position.set(0, 0, -200);
+    const bottom = new THREE.DirectionalLight(0xffe7c8, 0.24);
+    bottom.position.set(20, 120, -200);
     this.scene.add(bottom);
 
-    // Rejilla de referencia en el plano Z=0 (girada porque GridHelper está en XZ)
-    this.grid = new THREE.GridHelper(320, 16, 0x3b4249, 0x2b3036);
+    // Rejilla de referencia sutil en el plano Z=0 (girada porque GridHelper está en XZ)
+    this.grid = new THREE.GridHelper(320, 16, 0x2a3040, 0x1d222e);
     this.grid.rotation.x = Math.PI / 2;
     this.scene.add(this.grid);
 
@@ -47,14 +47,14 @@ export class BoxViewer3D {
     this.scene.add(this.root);
 
     this.woodMat = new THREE.MeshStandardMaterial({
-      color: 0xd9b382,
-      roughness: 0.78,
-      metalness: 0.02,
+      color: 0xddb786,
+      roughness: 0.74,
+      metalness: 0.03,
       polygonOffset: true,
       polygonOffsetFactor: 1,
       polygonOffsetUnits: 1,
     });
-    this.edgeMat = new THREE.LineBasicMaterial({ color: 0x5c3d1e });
+    this.edgeMat = new THREE.LineBasicMaterial({ color: 0x593a1c });
     this.textures = [];
     this.extraMats = [];
 

@@ -1204,7 +1204,7 @@ function viewBounds() {
   return { x0, y0, x1, y1, w: Math.max(10, x1 - x0), h: Math.max(10, y1 - y0) };
 }
 
-function computeBedView(W, H, cObj, outV, padL = 96, padR = 26, padT = 38, padB = 64) {
+function computeBedView(W, H, cObj, outV, padL = 96, padR = 26, padT = 38, padB = 74) {
   const usableW = Math.max(40, W - padL - padR);
   const usableH = Math.max(40, H - padT - padB);
   const vb = viewBounds();
@@ -1282,10 +1282,60 @@ function preview(o) {
   o.pv = p;
 }
 
+const CANVAS_FONT = '-apple-system, "Segoe UI Variable Text", "Segoe UI", sans-serif';
+
+function drawLaserReticle(c, x, y, active = true) {
+  c.save();
+  // Halo suave estilo iOS
+  const grad = c.createRadialGradient(x, y, 1, x, y, 13);
+  grad.addColorStop(0, active ? 'rgba(255, 69, 58, 0.34)' : 'rgba(255, 69, 58, 0.18)');
+  grad.addColorStop(1, 'rgba(255, 69, 58, 0)');
+  c.fillStyle = grad;
+  c.beginPath();
+  c.arc(x, y, 13, 0, Math.PI * 2);
+  c.fill();
+
+  // Cruz limpia con separación central y sombra sutil de contraste
+  c.shadowColor = 'rgba(0, 0, 0, 0.35)';
+  c.shadowBlur = 3;
+  c.strokeStyle = '#ff453a';
+  c.lineWidth = 1.75;
+  c.lineCap = 'round';
+  c.beginPath();
+  c.moveTo(x - 11.5, y); c.lineTo(x - 4.8, y);
+  c.moveTo(x + 4.8, y); c.lineTo(x + 11.5, y);
+  c.moveTo(x, y - 11.5); c.lineTo(x, y - 4.8);
+  c.moveTo(x, y + 4.8); c.lineTo(x, y + 11.5);
+  c.stroke();
+
+  // Anillo y punto central nítido
+  c.lineWidth = 1.4;
+  c.beginPath();
+  c.arc(x, y, 5.2, 0, Math.PI * 2);
+  c.stroke();
+
+  c.shadowBlur = 0;
+  c.fillStyle = active ? '#ff453a' : '#1c202b';
+  c.strokeStyle = '#ffffff';
+  c.lineWidth = 1.4;
+  c.beginPath();
+  c.arc(x, y, 2.5, 0, Math.PI * 2);
+  c.fill();
+  c.stroke();
+  c.restore();
+}
+
 function drawWoodPlank(c, rx, ry, rw, rh) {
   c.save();
+  c.shadowColor = 'rgba(0, 0, 0, 0.45)';
+  c.shadowBlur = 22;
+  c.shadowOffsetY = 6;
   c.fillStyle = '#e9d3ad';
   c.fillRect(rx, ry, rw, rh);
+  c.shadowColor = 'transparent';
+  c.shadowBlur = 0;
+  c.shadowOffsetY = 0;
+
   // Vetas suaves para distinguir la tabla del área metálica
   c.beginPath();
   c.rect(rx, ry, rw, rh);
@@ -1300,8 +1350,8 @@ function drawWoodPlank(c, rx, ry, rw, rh) {
     c.stroke();
   }
   c.restore();
-  c.strokeStyle = '#9c7848';
-  c.lineWidth = 1.5;
+  c.strokeStyle = 'rgba(156, 120, 72, 0.88)';
+  c.lineWidth = 1.25;
   c.strokeRect(rx, ry, rw, rh);
 }
 
@@ -1313,29 +1363,39 @@ function drawGridAndBed(c, outV, W, H, mode) {
   if (mode === 'prepare') boardHandle = null;
 
   if (dark) {
-    c.fillStyle = '#1a1e22';
+    c.save();
+    c.shadowColor = 'rgba(0, 0, 0, 0.45)';
+    c.shadowBlur = 22;
+    c.shadowOffsetY = 6;
+    c.fillStyle = '#151821';
     c.fillRect(bx, by, bw, bh);
+    c.restore();
     if (board.on) {
       const wx = gx(board.x), wy = gy(board.y + board.h), ww = board.w * outV.k, wh = board.h * outV.k;
-      c.fillStyle = 'rgba(233, 211, 173, 0.08)';
+      c.fillStyle = 'rgba(233, 211, 173, 0.065)';
       c.fillRect(wx, wy, ww, wh);
-      c.strokeStyle = '#cfa368';
-      c.lineWidth = 1.4;
+      c.strokeStyle = 'rgba(218, 174, 112, 0.72)';
+      c.lineWidth = 1.3;
       c.setLineDash([6, 4]);
       c.strokeRect(wx, wy, ww, wh);
       c.setLineDash([]);
-      c.font = '11px "Segoe UI"';
-      c.fillStyle = '#e2be8a';
+      c.font = `500 11px ${CANVAS_FONT}`;
+      c.fillStyle = '#e5c391';
       c.textAlign = 'left';
-      c.fillText(`Tabla ${r2(board.w)} × ${r2(board.h)} mm`, wx + 6, wy + 14);
+      c.fillText(`Tabla ${r2(board.w)} × ${r2(board.h)} mm`, wx + 8, wy + 16);
     }
-    c.strokeStyle = '#444b52';
+    c.strokeStyle = 'rgba(255, 255, 255, 0.14)';
     c.lineWidth = 1;
     c.strokeRect(bx, by, bw, bh);
   } else if (board.on) {
     // Rejilla metálica de la máquina + tabla de madera colocada encima
-    c.fillStyle = '#1e2227';
+    c.save();
+    c.shadowColor = 'rgba(0, 0, 0, 0.45)';
+    c.shadowBlur = 22;
+    c.shadowOffsetY = 6;
+    c.fillStyle = '#171b24';
     c.fillRect(bx, by, bw, bh);
+    c.restore();
     const wx = gx(board.x), wy = gy(board.y + board.h), ww = board.w * outV.k, wh = board.h * outV.k;
     drawWoodPlank(c, wx, wy, ww, wh);
 
@@ -1345,13 +1405,13 @@ function drawGridAndBed(c, outV, W, H, mode) {
       c.beginPath();
       c.rect(wx, wy, ww, wh);
       c.rect(bx, by + bh, bw, -bh); // agujero interior en sentido inverso
-      c.fillStyle = 'rgba(24, 28, 32, 0.45)';
+      c.fillStyle = 'rgba(12, 14, 19, 0.48)';
       c.fill('evenodd');
       c.restore();
     }
 
     c.save();
-    c.strokeStyle = '#68727c';
+    c.strokeStyle = 'rgba(255, 255, 255, 0.18)';
     c.lineWidth = 1.2;
     c.setLineDash([6, 4]);
     c.strokeRect(bx, by, bw, bh);
@@ -1360,20 +1420,26 @@ function drawGridAndBed(c, outV, W, H, mode) {
     if (mode === 'prepare') {
       const label = `✥ Tabla ${r2(board.w)} × ${r2(board.h)} mm`;
       c.save();
-      c.font = '600 11px "Segoe UI"';
-      const tw = Math.ceil(c.measureText(label).width) + 12, th = 20;
-      const hx = wx + 6, hy = wy + 6;
-      c.fillStyle = 'rgba(46, 33, 18, 0.82)';
-      c.strokeStyle = '#c89b5c';
-      c.lineWidth = 1;
+      c.font = `600 11px ${CANVAS_FONT}`;
+      const tw = Math.ceil(c.measureText(label).width) + 18, th = 22;
+      const hx = wx + 8, hy = wy + 8;
+      c.shadowColor = 'rgba(0, 0, 0, 0.3)';
+      c.shadowBlur = 8;
+      c.shadowOffsetY = 2;
+      c.fillStyle = 'rgba(22, 24, 32, 0.82)';
       c.beginPath();
-      c.roundRect(hx, hy, tw, th, 4);
+      c.roundRect(hx, hy, tw, th, 999);
       c.fill();
+      c.shadowColor = 'transparent';
+      c.shadowBlur = 0;
+      c.shadowOffsetY = 0;
+      c.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+      c.lineWidth = 1;
       c.stroke();
-      c.fillStyle = '#ffe7c2';
+      c.fillStyle = '#f5f6f8';
       c.textAlign = 'left';
       c.textBaseline = 'middle';
-      c.fillText(label, hx + 6, hy + th / 2);
+      c.fillText(label, hx + 9, hy + th / 2 + 0.5);
       c.restore();
       boardHandle = { x: hx, y: hy, w: tw, h: th };
     }
@@ -1381,11 +1447,11 @@ function drawGridAndBed(c, outV, W, H, mode) {
     drawWoodPlank(c, bx, by, bw, bh);
   }
 
-  c.font = '11px "Segoe UI"'; c.lineWidth = 1;
+  c.font = `500 11px ${CANVAS_FONT}`; c.lineWidth = 1;
   const onDarkGrid = dark || board.on;
-  const minor = onDarkGrid ? '#ffffff0d' : '#0000000e';
-  const major = onDarkGrid ? '#ffffff22' : '#00000028';
-  const labelCol = '#a3adb5';
+  const minor = onDarkGrid ? 'rgba(255, 255, 255, 0.045)' : 'rgba(0, 0, 0, 0.05)';
+  const major = onDarkGrid ? 'rgba(255, 255, 255, 0.115)' : 'rgba(0, 0, 0, 0.14)';
+  const labelCol = '#8e95a5';
   const step = outV.k < 1.2 ? 50 : 10;
   const rule = (n, a, b, label) => {
     c.strokeStyle = n % 50 ? minor : major;
@@ -1442,7 +1508,7 @@ function paint() {
     if (o.type === 'panel' && b.w * V.k > 44 && b.h * V.k > 20) {
       const hasChild = cur.some(c => c.on === o.id);
       ctx.save();
-      ctx.font = '11px "Segoe UI"';
+      ctx.font = `500 11px ${CANVAS_FONT}`;
       ctx.fillStyle = 'rgba(72, 46, 20, 0.85)';
       if (hasChild) {
         ctx.textAlign = 'left';
@@ -1456,21 +1522,41 @@ function paint() {
       ctx.restore();
     }
     if (o === sel) {
-      ctx.strokeStyle = '#8a5a00'; ctx.lineWidth = 1;
-      ctx.setLineDash([5, 4]); ctx.strokeRect(sx(b.x), sy(b.y + b.h), b.w * V.k, b.h * V.k); ctx.setLineDash([]);
+      const rx = sx(b.x), ry = sy(b.y + b.h), rw = b.w * V.k, rh = b.h * V.k;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(rx, ry, rw, rh);
+      ctx.shadowColor = 'rgba(10, 132, 255, 0.32)';
+      ctx.shadowBlur = 6;
+      ctx.strokeStyle = '#0a84ff';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(rx, ry, rw, rh);
+      ctx.restore();
       if (o.type !== 'panel') {
-        ctx.fillStyle = '#ffb224';
         for (const [x, y] of corners(b)) {
-          ctx.fillRect(sx(x) - 5, sy(y) - 5, 10, 10);
-          ctx.strokeRect(sx(x) - 5, sy(y) - 5, 10, 10);
+          const cx = sx(x), cy = sy(y);
+          ctx.save();
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
+          ctx.shadowBlur = 5;
+          ctx.shadowOffsetY = 1.5;
+          ctx.fillStyle = '#0a84ff';
+          ctx.beginPath();
+          ctx.arc(cx, cy, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.shadowColor = 'transparent';
+          ctx.shadowBlur = 0;
+          ctx.shadowOffsetY = 0;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.restore();
         }
       }
     }
   }
   if (g) {
-    const X = sx(g.status.x), Y = sy(g.status.y);
-    ctx.strokeStyle = '#c9281d'; ctx.lineWidth = 2; ctx.beginPath();
-    ctx.moveTo(X - 11, Y); ctx.lineTo(X + 11, Y); ctx.moveTo(X, Y - 11); ctx.lineTo(X, Y + 11); ctx.stroke();
+    drawLaserReticle(ctx, sx(g.status.x), sy(g.status.y), true);
   }
 }
 
@@ -1513,7 +1599,7 @@ function wheelZoom(e, canvasEl, camObj, outV, redraw, padArgs) {
   redraw();
 }
 
-cv.addEventListener('wheel', e => wheelZoom(e, cv, cam, V, draw, [96, 26, 38, 64]), { passive: false });
+cv.addEventListener('wheel', e => wheelZoom(e, cv, cam, V, draw, [96, 26, 38, 74]), { passive: false });
 
 cv.onpointerdown = e => {
   cv.focus();
@@ -1657,7 +1743,7 @@ function paintPreview() {
   pvCtx.setTransform(D, 0, 0, D, 0, 0);
   pvCtx.clearRect(0, 0, W, H);
 
-  computeBedView(W, H, pvCam, PV, 46, 26, 40, 70);
+  computeBedView(W, H, pvCam, PV, 46, 26, 40, 78);
   $('pvZoomVal').textContent = `${Math.round(pvCam.zoom * 100)} %`;
   drawGridAndBed(pvCtx, PV, W, H, pvColorMode === 'wood' ? 'preview-wood' : 'preview-dark');
 
@@ -1675,15 +1761,7 @@ function paintPreview() {
       const hx = PV.x + preparedTp.x1[idx] * PV.k;
       const hy = PV.y + (cfg.bedH - preparedTp.y1[idx]) * PV.k;
       const k = preparedTp.kind[idx];
-      pvCtx.save();
-      pvCtx.strokeStyle = k === KIND_RAPID ? '#a3adb5' : '#ffb224';
-      pvCtx.fillStyle = k === KIND_RAPID ? '#1c1f22' : '#ffb224';
-      pvCtx.lineWidth = 2;
-      pvCtx.beginPath();
-      pvCtx.arc(hx, hy, 5, 0, Math.PI * 2);
-      pvCtx.fill();
-      pvCtx.stroke();
-      pvCtx.restore();
+      drawLaserReticle(pvCtx, hx, hy, k !== KIND_RAPID);
     }
   }
 }
@@ -1797,7 +1875,7 @@ $('pvModePwr').onclick = () => setPvMode('power');
 $('pvModeWood').onclick = () => setPvMode('wood');
 $('pvRapids').onchange = () => { pvShowRapids = $('pvRapids').checked; drawPreview(); };
 
-pvCv.addEventListener('wheel', e => wheelZoom(e, pvCv, pvCam, PV, drawPreview, [46, 26, 40, 70]), { passive: false });
+pvCv.addEventListener('wheel', e => wheelZoom(e, pvCv, pvCam, PV, drawPreview, [46, 26, 40, 78]), { passive: false });
 pvCv.onpointerdown = e => {
   if (e.button === 1 || (spaceDown && e.button === 0) || e.button === 0) {
     pvCv.setPointerCapture(e.pointerId);
