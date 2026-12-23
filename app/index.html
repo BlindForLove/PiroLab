@@ -1,46 +1,108 @@
 <!doctype html>
-<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>PiroLab</title><link rel="stylesheet" href="style.css"></head>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <title>PiroLab</title>
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+</head>
 <body>
-<header>
-  <button id="add" class="main">Añadir imagen</button>
-  <button id="openP">Abrir proyecto</button><button id="saveP">Guardar proyecto</button>
-  <button id="nc" title="Guarda el archivo .nc para grabar desde la tarjeta TF">Exportar G-code</button>
-  <span class="gap"></span>
-  <label>Láser <select id="watt"><option value="2.5">2,5 W</option><option value="5">5 W</option><option value="10">10 W</option></select></label>
-  <label>Área <input id="bedW" type="number" min="50" max="1000" aria-label="Ancho del área">×<input id="bedH" type="number" min="50" max="1000" aria-label="Fondo del área"> mm</label>
-  <input id="file" type="file" accept="image/*" multiple hidden><input id="fileP" type="file" accept=".laser" hidden>
+<header id="topbar">
+  <div class="tb-left">
+    <span class="brand"><img src="icon.png" alt="">PiroLab</span>
+    <div class="btn-group">
+      <button id="newP" title="Empezar un proyecto vacío">Nuevo</button>
+      <button id="openP" title="Abrir proyecto (.laser)">Abrir</button>
+      <button id="saveP" title="Guardar proyecto (.laser)">Guardar</button>
+      <button id="nc" title="Guarda el archivo .nc de la hoja actual para grabar desde la tarjeta TF">Exportar G-code</button>
+    </div>
+  </div>
+
+  <nav id="tabs" role="tablist" aria-label="Flujo de trabajo">
+    <button type="button" role="tab" class="tab on" data-tab="prepare" aria-selected="true">Preparar</button>
+    <button type="button" role="tab" class="tab" data-tab="preview" aria-selected="false">Vista previa</button>
+    <button type="button" role="tab" class="tab" data-tab="machine" aria-selected="false"><span id="connDot" class="dot"></span>Máquina</button>
+  </nav>
+
+  <div class="tb-right">
+    <span id="topProgress" class="top-prog" hidden></span>
+    <button id="prep" class="main" title="Calcula el recorrido real de la hoja actual">Preparar hoja</button>
+    <button id="run" class="main" hidden title="Graba el recorrido preparado de la hoja actual">Grabar</button>
+    <button id="stop" title="Parada inmediata de la máquina">PARAR</button>
+  </div>
+
+  <input id="file" type="file" accept="image/*" multiple hidden>
+  <input id="fileP" type="file" accept=".laser" hidden>
+  <input id="fileB" type="file" accept="image/*" hidden>
 </header>
-<main>
+
+<!-- ==================== PESTAÑA 1: PREPARAR ==================== -->
+<main id="view-prepare" class="view">
   <aside id="left">
-    <div id="list"></div>
-    <p id="none" class="hint">Añade un PNG o JPG, o arrástralo a la mesa. Después podrás activar contorno, sombreado y corte.</p>
+    <p id="none" class="hint">Añade una imagen o crea una caja desde la barra de la mesa. También puedes arrastrar un PNG o JPG.</p>
     <form id="props" hidden onsubmit="return false">
-      <fieldset><legend>Tamaño y posición</legend>
-        <div class="pos">
-          <div id="anchor" title="Punto de la pieza al que se refieren X e Y"></div>
-          <div class="grid">
-            <label>X mm <input data-g="x" type="number" step="0.1"></label><label>Y mm <input data-g="y" type="number" step="0.1"></label>
-            <label>Ancho mm <input data-g="w" type="number" step="0.1" min="1"></label><label>Alto mm <input data-g="h" type="number" step="0.1" min="1"></label>
-            <label>Giro ° <input data-g="rot" type="number" step="1"></label>
-            <label class="chk"><input data-g="lock" type="checkbox"> Proporción</label>
+      <div class="obj-head">
+        <div class="obj-meta">
+          <strong id="selName"></strong>
+          <span id="selType" class="badge"></span>
+        </div>
+        <label class="sheet-sel">Hoja <select id="objSheet"></select></label>
+      </div>
+
+      <p id="fixedHint" class="hint" hidden>Su sitio se calcula solo a partir de la cara de delante. Para cambiarlo, mueve o ajusta esa pieza.</p>
+      <details id="posSec" class="sec" open>
+        <summary>Tamaño y posición</summary>
+        <div class="sec-body">
+          <div class="pos">
+            <div id="anchor" title="Punto de la pieza al que se refieren X e Y"></div>
+            <div class="grid">
+              <label>X mm <input data-g="x" type="number" step="0.1"></label>
+              <label>Y mm <input data-g="y" type="number" step="0.1"></label>
+              <label class="img-only">Ancho mm <input data-g="w" type="number" step="0.1" min="1"></label>
+              <label class="img-only">Alto mm <input data-g="h" type="number" step="0.1" min="1"></label>
+              <label class="img-only">Giro ° <input data-g="rot" type="number" step="1"></label>
+              <label class="chk img-only"><input data-g="lock" type="checkbox"> Proporción</label>
+            </div>
+          </div>
+          <div class="row">
+            <button type="button" id="center">Centrar</button>
+            <button type="button" id="toHead">Al cabezal</button>
+            <button type="button" id="flip" class="img-only">Espejo</button>
           </div>
         </div>
-        <div class="row"><button type="button" id="center">Centrar</button><button type="button" id="toHead">Al cabezal</button><button type="button" id="flip">Espejo</button></div>
-      </fieldset>
-      <fieldset class="op o1"><legend><label><input data-p="outline.on" type="checkbox"> 1. Contorno marcado</label></legend>
+      </details>
+
+      <details class="sec op o1 img-only" open>
+        <summary><label class="op-chk"><input data-p="outline.on" type="checkbox"> 1. Contorno marcado</label><span class="swatch"></span></summary>
         <div class="body grid">
-          <label class="wide">Líneas <select data-p="outline.kind"><option value="outer">Solo la silueta exterior</option><option value="holes">Silueta y huecos</option><option value="all">Todas las líneas del dibujo</option></select></label>
+          <label class="wide">Líneas
+            <select data-p="outline.kind">
+              <option value="outer">Solo la silueta exterior</option>
+              <option value="holes">Silueta y huecos</option>
+              <option value="all">Todas las líneas del dibujo</option>
+            </select>
+          </label>
           <label>Separación mm <input data-p="outline.offset" type="number" step="0.1" min="-20" max="20"></label>
           <label>Pasadas <input data-p="outline.passes" type="number" min="1" max="50"></label>
           <label>Potencia % <input data-p="outline.power" type="number" min="0" max="100"></label>
           <label>mm/min <input data-p="outline.speed" type="number" min="10" max="7000" step="10"></label>
           <label class="wide">Sensibilidad <input data-p="outline.threshold" type="range" min="0.03" max="0.95" step="0.01"></label>
-        </div></fieldset>
-      <fieldset class="op o2"><legend><label><input data-p="shade.on" type="checkbox"> 2. Sombreado</label></legend>
+        </div>
+      </details>
+
+      <details class="sec op o2 img-only" open>
+        <summary><label class="op-chk"><input data-p="shade.on" type="checkbox"> 2. Sombreado</label><span class="swatch"></span></summary>
         <div class="body grid">
           <label class="wide">Material <select data-preset="shade"></select></label>
-          <label class="wide">Tipo <select data-p="shade.mode"><option value="dither">Puntos (fotos)</option><option value="gray">Grises por potencia</option><option value="line">Blanco y negro (logos)</option></select></label>
+          <label class="wide">Tipo
+            <select data-p="shade.mode">
+              <option value="dither">Puntos (fotos)</option>
+              <option value="gray">Grises por potencia</option>
+              <option value="line">Blanco y negro (logos)</option>
+            </select>
+          </label>
           <label>Potencia % <input data-p="shade.pMax" type="number" min="0" max="100"></label>
           <label data-if="gray">Pot. mínima % <input data-p="shade.pMin" type="number" min="0" max="100"></label>
           <label>mm/min <input data-p="shade.speed" type="number" min="10" max="7000" step="10"></label>
@@ -51,46 +113,366 @@
           <label class="wide">Medios tonos <input data-p="shade.gamma" type="range" min="0.3" max="3" step="0.05"></label>
           <label class="wide" data-if="line">Umbral <input data-p="shade.threshold" type="range" min="0.03" max="0.97" step="0.01"></label>
           <label class="chk wide"><input data-p="shade.invert" type="checkbox"> Invertir (negativo)</label>
-        </div></fieldset>
-      <fieldset class="op o3"><legend><label><input data-p="cut.on" type="checkbox"> 3. Corte</label></legend>
+        </div>
+      </details>
+
+      <details class="sec op o4 img-only">
+        <summary><label class="op-chk"><input data-p="detail.on" type="checkbox"> 3. Detalles</label><span class="swatch"></span></summary>
         <div class="body grid">
+          <p id="detInfo" class="wide hint" style="margin:0" aria-live="polite"></p>
+          <label class="wide">Qué repasar
+            <select data-p="detail.mode">
+              <option value="stroke">El centro de los trazos (dibujos)</option>
+              <option value="edge">Los cambios de tono (fotos)</option>
+            </select>
+          </label>
+          <label class="wide">Cantidad de detalle <input data-p="detail.amount" type="range" min="0" max="100" step="1"></label>
+          <label class="wide">Quitar líneas cortas <input data-p="detail.minLen" type="range" min="0.5" max="30" step="0.5"></label>
+          <label class="wide">Alejar del borde <input data-p="detail.margin" type="range" min="0" max="8" step="0.1"></label>
+          <label class="wide" id="detWidth">Grueso máximo del trazo <input data-p="detail.width" type="range" min="0.5" max="8" step="0.1"></label>
+          <label>Potencia % <input data-p="detail.power" type="number" min="0" max="100"></label>
+          <label>mm/min <input data-p="detail.speed" type="number" min="10" max="7000" step="10"></label>
+          <label>Pasadas <input data-p="detail.passes" type="number" min="1" max="20"></label>
+        </div>
+      </details>
+
+      <details class="sec op ok img-only">
+        <summary><label class="op-chk"><input data-p="ring.on" type="checkbox"> Llavero</label><span class="swatch"></span></summary>
+        <div class="body grid">
+          <label>Agujero mm <input data-p="ring.d" type="number" min="2" max="15" step="0.5"></label>
+          <label>Borde mm <input data-p="ring.w" type="number" min="2" max="10" step="0.5"></label>
+          <label class="wide">
+            <span class="lbl-row">Posición <strong id="ringAngVal">90°</strong></span>
+            <input data-p="ring.ang" type="range" min="0" max="360" step="1">
+          </label>
+        </div>
+      </details>
+
+      <details id="cutSec" class="sec op o3" open>
+        <summary><label class="op-chk"><input data-p="cut.on" type="checkbox"> <span><span class="img-only">4. </span>Corte</span></label><span class="swatch"></span></summary>
+        <div class="body grid">
+          <p class="wide hint box-only" style="margin:0">Los ajustes de corte se aplican a todas las piezas de esta caja.</p>
           <label class="wide">Material <select data-preset="cut"></select></label>
-          <label class="wide">Líneas <select data-p="cut.kind"><option value="outer">Solo la silueta exterior</option><option value="holes">Silueta y huecos</option></select></label>
-          <label>Separación mm <input data-p="cut.offset" type="number" step="0.1" min="-20" max="20"></label>
+          <label class="wide img-only">Líneas
+            <select data-p="cut.kind">
+              <option value="outer">Solo la silueta exterior</option>
+              <option value="holes">Silueta y huecos</option>
+              <option value="circle">Placa redonda</option>
+              <option value="rect">Placa rectangular</option>
+            </select>
+          </label>
+          <label class="img-only">Separación mm <input data-p="cut.offset" type="number" step="0.1" min="-20" max="20"></label>
           <label>Pasadas <input data-p="cut.passes" type="number" min="1" max="50"></label>
           <label>Potencia % <input data-p="cut.power" type="number" min="0" max="100"></label>
           <label>mm/min <input data-p="cut.speed" type="number" min="10" max="7000" step="10"></label>
-          <label class="wide">Sensibilidad <input data-p="cut.threshold" type="range" min="0.03" max="0.95" step="0.01"></label>
-        </div></fieldset>
-      <div class="row"><button type="button" id="dup">Duplicar</button><button type="button" id="del">Quitar</button></div>
+          <label class="wide img-only">Sensibilidad <input data-p="cut.threshold" type="range" min="0.03" max="0.95" step="0.01"></label>
+          <div id="cutWarn" class="wide warn-box" hidden></div>
+        </div>
+      </details>
+
+      <details id="backSec" class="sec" open>
+        <summary>Dos caras</summary>
+        <div id="backNew">
+          <p class="hint">Graba también por detrás. PiroLab corta un molde en cartón para que la pieza quede en su sitio al girarla.</p>
+          <div class="row"><button type="button" id="backPick">Elegir imagen…</button><button type="button" id="backSame">Usar la misma</button></div>
+        </div>
+        <div id="backOn" hidden>
+          <label class="lbl-row">Holgura del molde mm <input id="backClr" type="number" min="-0.5" max="2" step="0.05" style="width:80px"></label>
+          <p class="hint">Súbela si la pieza no entra; bájala si baila.</p>
+          <button type="button" id="backDel" class="full danger-outline">Quitar dos caras</button>
+        </div>
+      </details>
+
+      <div class="row props-actions">
+        <button type="button" id="dup">Duplicar</button>
+        <button type="button" id="del">Quitar</button>
+      </div>
+      <button type="button" id="delBox" class="full danger-outline box-only" hidden>Quitar caja entera</button>
     </form>
   </aside>
-  <section id="stage"><canvas id="bed" tabindex="0" aria-label="Mesa de trabajo"></canvas><div id="tip">Doble clic en la mesa: llevar ahí el cabezal</div></section>
+
+  <section id="stage">
+    <canvas id="bed" tabindex="0" aria-label="Mesa de trabajo"></canvas>
+
+    <div id="vbar" role="toolbar" aria-label="Herramientas de la mesa">
+      <button type="button" id="add" title="Añadir imagen (PNG o JPG)">
+        <svg viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="1.5"/><circle cx="7.5" cy="8.2" r="1.4"/><path d="M4.5 14l3.5-3.5 2.5 2.5 2.5-3 2.5 4"/></svg>
+      </button>
+      <button type="button" id="boxBtn" title="Crear caja con dientes">
+        <svg viewBox="0 0 20 20"><path d="M10 2.5L17 6.3v7.4L10 17.5 3 13.7V6.3L10 2.5z"/><path d="M3 6.3L10 10l7-3.7M10 10v7.5"/></svg>
+      </button>
+      <span class="vsep"></span>
+      <button type="button" id="tbCenter" title="Centrar pieza en la mesa">
+        <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="3.5"/><path d="M10 2.5v3M10 14.5v3M2.5 10h3M14.5 10h3"/></svg>
+      </button>
+      <button type="button" id="tbRot90" title="Girar 90°">
+        <svg viewBox="0 0 20 20"><path d="M14.5 6.5A5.5 5.5 0 1 0 15.3 12"/><path d="M14.8 3.2v3.6h-3.6"/></svg>
+      </button>
+      <button type="button" id="tbFlip" title="Espejo horizontal">
+        <svg viewBox="0 0 20 20"><path d="M10 3v14"/><path d="M8 6.5L3.5 10 8 13.5z"/><path d="M12 6.5L16.5 10 12 13.5z"/></svg>
+      </button>
+      <button type="button" id="tbDup" title="Duplicar pieza">
+        <svg viewBox="0 0 20 20"><rect x="7" y="7" width="9" height="9" rx="1.2"/><path d="M13 7V4.5A1.2 1.2 0 0 0 11.8 3.3H4.5A1.2 1.2 0 0 0 3.3 4.5v7.3A1.2 1.2 0 0 0 4.5 13H7"/></svg>
+      </button>
+      <button type="button" id="tbDel" title="Quitar pieza (Supr)">
+        <svg viewBox="0 0 20 20"><path d="M4 5.5h12M7.5 5.5V4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v1.5M6 5.5l.7 10.5a1 1 0 0 0 1 .9h4.6a1 1 0 0 0 1-.9L14 5.5"/></svg>
+      </button>
+      <span class="vsep"></span>
+      <button type="button" id="undoBtn" title="Deshacer (Ctrl+Z)">
+        <svg viewBox="0 0 20 20"><path d="M7.5 6.5L3.5 10l4 3.5"/><path d="M4 10h8a4 4 0 0 1 0 8H9.5"/></svg>
+      </button>
+      <button type="button" id="redoBtn" title="Rehacer (Ctrl+Y)">
+        <svg viewBox="0 0 20 20"><path d="M12.5 6.5L16.5 10l-4 3.5"/><path d="M16 10H8a4 4 0 0 0 0 8h2.5"/></svg>
+      </button>
+    </div>
+
+    <div class="zoom-ctl">
+      <span id="zoomVal">100 %</span>
+      <button type="button" id="fitBed" title="Ajustar toda la mesa a la pantalla">Ver todo</button>
+    </div>
+
+    <div id="tip">Rueda: zoom · Espacio + arrastrar: mover vista · Doble clic: llevar el cabezal</div>
+
+    <div id="sheetsBar" aria-label="Hojas del proyecto">
+      <div id="sheetTabs"></div>
+      <button type="button" id="addSheet" title="Añadir una hoja nueva">+</button>
+    </div>
+  </section>
+
   <aside id="right">
-    <div class="row"><button id="conn" class="main">Conectar por USB</button><button id="sim" title="Practica sin máquina">Simular</button></div>
-    <div id="state"><b id="st">Sin conectar</b><span id="xy"></span></div>
-    <fieldset id="move"><legend>Mover</legend>
-      <button id="home" class="full">Ir al origen (homing)</button>
-      <button id="unlock" class="full" hidden>Desbloquear</button>
-      <div id="jog"><i></i><button data-j="0,1" aria-label="Atrás">▲</button><i></i><button data-j="-1,0" aria-label="Izquierda">◀</button><select id="step" aria-label="Paso en mm"><option>0.1</option><option>1</option><option selected>10</option><option>50</option></select><button data-j="1,0" aria-label="Derecha">▶</button><i></i><button data-j="0,-1" aria-label="Adelante">▼</button><i></i></div>
-      <div class="row go"><label>X <input id="gx" type="number" value="0" step="0.1"></label><label>Y <input id="gy" type="number" value="0" step="0.1"></label><button id="go">Ir</button></div>
-    </fieldset>
-    <fieldset id="job"><legend>Trabajo</legend>
-      <div class="row"><button id="frame">Encuadrar</button><label title="Potencia del punto visible al encuadrar. 0 = láser apagado">Luz % <input id="fp" type="number" min="0" max="3" step="0.5"></label></div>
-      <button id="run" class="main full">Grabar</button>
-      <div class="row"><button id="pause">Pausa</button><button id="stop">PARAR</button></div>
-      <progress id="bar" max="1" value="0" hidden></progress><div id="eta" class="hint"></div>
-    </fieldset>
-    <details><summary>Avanzado</summary>
-      <label class="chk"><input id="air" type="checkbox"> Activar bomba de aire</label>
-      <button id="zero" class="full">Poner 0,0 aquí (sin homing)</button>
-      <pre id="log"></pre><form id="cmdf" class="row"><input id="cmd" placeholder="Comando GRBL" aria-label="Comando GRBL" spellcheck="false"><button>Enviar</button></form>
-    </details>
+    <div class="side-block tree-block">
+      <div class="side-title">Piezas por hoja</div>
+      <div id="list"></div>
+    </div>
+
+    <div class="side-block">
+      <div class="side-title">Láser y mesa</div>
+      <div class="grid">
+        <label class="wide">Potencia del láser
+          <select id="watt">
+            <option value="2.5">2,5 W</option>
+            <option value="5">5 W</option>
+            <option value="10">10 W</option>
+          </select>
+        </label>
+        <label>Ancho mm <input id="bedW" type="number" min="50" max="1000" aria-label="Ancho del área"></label>
+        <label>Fondo mm <input id="bedH" type="number" min="50" max="1000" aria-label="Fondo del área"></label>
+      </div>
+    </div>
+
+    <div class="side-block">
+      <div class="side-title">Máquina</div>
+      <div class="mini-st">
+        <span id="miniState">Sin conectar</span>
+        <button type="button" id="goMachine">Abrir</button>
+      </div>
+    </div>
   </aside>
 </main>
-<dialog id="dlg"><h2>¿Empezar a grabar?</h2><div id="sum"></div>
+
+<!-- ==================== PESTAÑA 2: VISTA PREVIA ==================== -->
+<main id="view-preview" class="view" hidden>
+  <section id="pvStage">
+    <canvas id="pvCanvas" tabindex="0" aria-label="Vista previa del recorrido"></canvas>
+
+    <div class="zoom-ctl">
+      <span id="pvZoomVal">100 %</span>
+      <button type="button" id="pvFit" title="Ver toda la mesa">Ver todo</button>
+    </div>
+
+    <div id="pvEmpty" class="pv-overlay">
+      <div class="pv-card">
+        <strong>Sin recorrido preparado</strong>
+        <p>Pulsa «Preparar hoja» para generar y comprobar el recorrido real del láser.</p>
+        <button type="button" id="pvPrepNow" class="main">Preparar hoja</button>
+      </div>
+    </div>
+
+    <div id="pvStale" class="pv-overlay" hidden>
+      <div class="pv-card">
+        <strong>La hoja ha cambiado</strong>
+        <p>Este recorrido ya no coincide con el diseño actual. Prepara de nuevo la hoja antes de grabar.</p>
+        <button type="button" id="pvRePrep" class="main">Preparar hoja</button>
+      </div>
+    </div>
+
+    <div id="pvBar">
+      <button type="button" id="pvPlay" title="Reproducir recorrido">Reproducir</button>
+      <input id="pvSlider" type="range" min="0" max="0" value="0" aria-label="Avance del recorrido">
+      <select id="pvSpeed" aria-label="Velocidad de reproducción">
+        <option value="1">1×</option>
+        <option value="5" selected>5×</option>
+        <option value="20">20×</option>
+        <option value="100">100×</option>
+      </select>
+      <span id="pvInfo" class="pv-info">—</span>
+    </div>
+  </section>
+
+  <aside id="pvSide">
+    <div class="side-block">
+      <div class="side-title">Visualización</div>
+      <div class="seg" role="group" aria-label="Modo de color">
+        <button type="button" id="pvModeOp" class="on">Por operación</button>
+        <button type="button" id="pvModePwr">Por potencia</button>
+      </div>
+      <label class="chk" style="margin-top:8px"><input id="pvRapids" type="checkbox" checked> Desplazamientos rápidos</label>
+      <div id="pvLegendOp" class="legend">
+        <span><i class="lg" style="background:#4db3ff"></i>Contorno</span>
+        <span><i class="lg" style="background:#d8dce0"></i>Sombreado</span>
+        <span><i class="lg" style="background:#5fd17a"></i>Detalles</span>
+        <span><i class="lg" style="background:#ff5a4f"></i>Corte</span>
+        <span><i class="lg lg-dash"></i>Rápido</span>
+      </div>
+      <div id="pvLegendPwr" class="legend-pwr" hidden>
+        <div class="pwr-steps">
+          <i style="background:#4db3ff"></i><i style="background:#85b3b8"></i><i style="background:#c4b26f"></i>
+          <i style="background:#ffb224"></i><i style="background:#ff7e32"></i><i style="background:#ff4a40"></i>
+        </div>
+        <div class="lbl-row"><span>Baja</span><span>Media</span><span>Alta (100 %)</span></div>
+      </div>
+    </div>
+
+    <div class="side-block">
+      <div class="side-title">Resumen de la hoja</div>
+      <div id="pvSummary" class="pv-sum">
+        <p class="hint">Prepara la hoja para ver los tiempos y medidas.</p>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<!-- ==================== PESTAÑA 3: MÁQUINA ==================== -->
+<main id="view-machine" class="view" hidden>
+  <div class="mach-wrap">
+    <section class="mach-col">
+      <div class="card">
+        <div class="side-title">Conexión</div>
+        <div class="row" style="margin-top:0">
+          <button id="conn" class="main">Conectar por USB</button>
+          <button id="sim" title="Practica sin máquina">Simular</button>
+        </div>
+        <div id="state"><b id="st">Sin conectar</b><span id="xy"></span></div>
+      </div>
+
+      <fieldset id="move" class="card">
+        <legend>Mover cabezal</legend>
+        <button id="home" class="full">Ir al origen (homing)</button>
+        <button id="unlock" class="full" hidden>Desbloquear</button>
+        <div id="jog">
+          <i></i><button data-j="0,1" aria-label="Atrás">▲</button><i></i>
+          <button data-j="-1,0" aria-label="Izquierda">◀</button>
+          <select id="step" aria-label="Paso en mm"><option>0.1</option><option>1</option><option selected>10</option><option>50</option></select>
+          <button data-j="1,0" aria-label="Derecha">▶</button>
+          <i></i><button data-j="0,-1" aria-label="Adelante">▼</button><i></i>
+        </div>
+        <div class="row go">
+          <label>X <input id="gx" type="number" value="0" step="0.1"></label>
+          <label>Y <input id="gy" type="number" value="0" step="0.1"></label>
+          <button id="go">Ir</button>
+        </div>
+      </fieldset>
+    </section>
+
+    <section class="mach-col">
+      <fieldset id="job" class="card">
+        <legend>Trabajo</legend>
+        <div id="machJobInfo" class="hint" style="margin-top:0">Hoja 1 · Sin preparar</div>
+        <div class="row">
+          <button id="frame">Encuadrar</button>
+          <label title="Potencia del punto visible al encuadrar. 0 = láser apagado">Luz % <input id="fp" type="number" min="0" max="3" step="0.5"></label>
+        </div>
+        <div class="row">
+          <button id="pause">Pausa</button>
+          <button type="button" id="stopMirror" class="stop-btn">PARAR</button>
+        </div>
+        <progress id="bar" max="1" value="0" hidden></progress>
+        <div id="eta" class="hint"></div>
+      </fieldset>
+
+      <div class="card">
+        <div class="side-title">Opciones y consola GRBL</div>
+        <label class="chk"><input id="air" type="checkbox"> Activar bomba de aire</label>
+        <button id="zero" class="full">Poner 0,0 aquí (sin homing)</button>
+        <pre id="log"></pre>
+        <form id="cmdf" class="row">
+          <input id="cmd" placeholder="Comando GRBL" aria-label="Comando GRBL" spellcheck="false">
+          <button>Enviar</button>
+        </form>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- ==================== DIÁLOGO: CONFIRMAR GRABADO ==================== -->
+<dialog id="dlg">
+  <h2>¿Empezar a grabar?</h2>
+  <div id="sum"></div>
+  <p id="note" class="note" hidden></p>
   <p>Gafas puestas o tapa cerrada, ventilación en marcha y láser enfocado. No la dejes sola mientras trabaja.</p>
-  <div class="row"><button id="no">Cancelar</button><button id="yes" class="main">Empezar</button></div></dialog>
+  <div class="row">
+    <button id="no">Cancelar</button>
+    <button id="yes" class="main">Empezar</button>
+  </div>
+</dialog>
+
+<!-- ==================== DIÁLOGO: CREAR CAJA ==================== -->
+<dialog id="boxDlg">
+  <div class="bx-shell">
+    <div class="bx-head">
+      <h2>Crear caja con dientes</h2>
+      <button type="button" id="bxClose" aria-label="Cerrar">×</button>
+    </div>
+    <div class="bx-body">
+      <form id="bxForm" class="bx-form" onsubmit="return false">
+        <div class="grid">
+          <label>Ancho mm <input id="bxW" type="number" value="100" min="10" max="1000" step="1"></label>
+          <label>Fondo mm <input id="bxD" type="number" value="80" min="10" max="1000" step="1"></label>
+          <label>Alto mm <input id="bxH" type="number" value="60" min="10" max="1000" step="1"></label>
+          <label>Medidas
+            <select id="bxInside">
+              <option value="0">Por fuera</option>
+              <option value="1">Por dentro</option>
+            </select>
+          </label>
+          <label class="wide">Tapa
+            <select id="bxLid">
+              <option value="closed">Cerrada</option>
+              <option value="open">Sin tapa</option>
+              <option value="lift">Tapa suelta</option>
+            </select>
+          </label>
+          <label class="wide">Material <select id="bxMat"></select></label>
+          <label>Grosor mm <input id="bxT" type="number" value="3" min="0.5" max="30" step="0.1"></label>
+          <label>Ancho de diente mm <input id="bxFinger" type="number" value="9" min="1" max="100" step="0.5"></label>
+          <label class="wide">Ancho del corte (kerf) mm <input id="bxKerf" type="number" value="0.1" min="0" max="1" step="0.02"></label>
+          <label>Madera ancho mm <input id="bxMatW" type="number" min="50" max="1000" step="1"></label>
+          <label>Madera fondo mm <input id="bxMatH" type="number" min="50" max="1000" step="1"></label>
+          <label class="wide">Grabar imagen (opcional) <select id="bxImg"></select></label>
+          <label id="bxFaceWrap" class="wide" hidden>Cara donde grabar <select id="bxFace"></select></label>
+        </div>
+        <div id="bxErr" class="err-box" hidden></div>
+      </form>
+
+      <div class="bx-3d">
+        <canvas id="bx3d"></canvas>
+        <div id="bxStats" class="bx-stats"></div>
+        <div class="bx-3d-bar">
+          <label class="bx-exp">Abrir / montar <input id="bxExplode" type="range" min="0" max="1" step="0.01" value="0"></label>
+          <span class="hint">Arrastra para girar · Rueda para acercar</span>
+        </div>
+      </div>
+    </div>
+    <div class="bx-foot">
+      <button type="button" id="bxTest" title="Genera dos trozos pequeños para probar el encaje">Cortar prueba de encaje</button>
+      <span class="gap"></span>
+      <button type="button" id="bxCancel">Cancelar</button>
+      <button type="button" id="bxCreate" class="main">Crear caja</button>
+    </div>
+  </div>
+</dialog>
+
 <div id="toast" role="status"></div>
 <script type="module" src="app.js"></script>
-</body></html>
+</body>
+</html>

@@ -1,53 +1,82 @@
 # PiroLab
 
-Programa de Windows para grabar y cortar con la láser **Genmitsu Kortek**. Añades un PNG o JPG y PiroLab saca el contorno, el sombreado y la línea de corte, con el tamaño y la posición exactos en milímetros.
+Programa de Windows para grabar y cortar con la láser **Genmitsu Kortek**. Convierte un PNG o JPG en contorno, sombreado, detalles interiores y corte, y genera cajas, llaveros y piezas grabadas por las dos caras. Todo con el tamaño y la posición exactos en milímetros.
 
-![Ventana principal con un búho listo para grabar](docs/principal.png)
+![Preparar una pieza](docs/principal.png)
 
 > [!WARNING]
 > Por ahora solo está probado con la máquina simulada, no con una Kortek real. Haz la primera prueba con material de descarte, gafas puestas y sin dejar la máquina sola.
 
-## Qué hace
+## Cómo se trabaja
 
-Cada imagen puede llevar tres trabajos, que se hacen siempre en este orden:
+1. **Preparar:** añade imágenes o crea una caja, y colócalas en las hojas de madera.
+2. **Preparar hoja:** calcula el recorrido y abre la **vista previa**, donde puedes reproducirlo paso a paso y ver cuánto tarda. Lo que ves es exactamente lo que se graba.
+3. **Máquina:** conecta por USB, haz el homing, encuadra y pulsa **Grabar**. Al acabar una hoja, PiroLab pasa a la siguiente y te dice qué hacer.
 
-1. **Contorno marcado** (azul): repasa las líneas del dibujo.
-2. **Sombreado**: graba la imagen.
-3. **Corte** (rojo): recorta la pieza, con la separación que elijas. Va al final porque la pieza puede soltarse.
+![Vista previa del recorrido](docs/previa.png)
 
-Lo que ves en la mesa es lo que se va a grabar.
+En cada hoja el orden es siempre contorno, sombreado, detalles y corte. El corte va al final porque la pieza puede soltarse.
 
-### Contornos
+## Contornos
 
 ![Los tres tipos de contorno](docs/contornos.png)
 
-De izquierda a derecha: **solo la silueta exterior**, **silueta y huecos** (por ejemplo, el agujero de un llavero) y **todas las líneas del dibujo**. Para el corte están los dos primeros.
+**Solo la silueta exterior**, **silueta y huecos** o **todas las líneas del dibujo**. El corte también puede ser una **placa redonda** o **rectangular** alrededor de la imagen, que va mejor con fotos.
 
-Si el PNG tiene fondo transparente, la silueta sale de la transparencia. Si no, PiroLab separa el dibujo del fondo blanco, y puedes ajustarlo con **Sensibilidad**.
-
-### Sombreado
+## Sombreado
 
 ![Los tres tipos de sombreado](docs/sombreados.png)
 
-De izquierda a derecha: **puntos** (fotos), **grises por potencia** (degradados suaves) y **blanco y negro** (logos).
+**Puntos** (fotos), **grises por potencia** (degradados suaves) y **blanco y negro** (logos).
 
-### Tamaño, posición y ajustes
+## Detalles
 
-<img src="docs/ajustes.png" alt="Panel de ajustes de una pieza" width="260" align="right">
+![Repasar los trazos interiores](docs/detalles.png)
 
-- Escribe X, Y, ancho, alto y giro, o arrastra la pieza y sus esquinas con el ratón.
-- Los nueve cuadraditos eligen a qué punto de la pieza se refieren X e Y.
-- El margen vacío de la imagen se recorta: 60 mm son 60 mm de dibujo.
-- En **Material** están los ajustes del manual de la Kortek para láser de 2,5, 5 y 10 W. Son un punto de partida: haz siempre una prueba.
+Activa **Detalles** para repasar por dentro los rasgos del dibujo —como ojos, alas, pliegues o cambios de tono— sin repetir la silueta exterior. Da profundidad sobre el sombreado y se ajusta en directo en verde sobre la pieza para decidir cuánto detalle meter o quitarlo si no convence.
+
+## Llaveros
+
+Marca **Llavero** en cualquier imagen y PiroLab añade una argolla con su agujero, unida a la silueta y sin pisar el dibujo. Puedes cambiar el agujero, el borde y la posición. Si la pieza va a salir en trozos sueltos, te avisa.
+
+## Cajas
+
+![Crear una caja](docs/caja.png)
+
+Pon las medidas, el grosor y el tipo de tapa. PiroLab calcula las caras con dientes que encajan, las reparte en las hojas de madera que hagan falta y te enseña la caja en 3D. También puede grabar una imagen en las caras.
+
+![Las caras repartidas en la madera](docs/hojas.png)
+
+Antes de gastar una tabla, usa **Cortar prueba de encaje**: dos trozos pequeños para ajustar el **ancho del corte (kerf)**. Si quedan flojos, súbelo; si no entran, bájalo.
+
+## Dos caras
+
+![Grabar la parte de atrás](docs/doscaras.png)
+
+Para que la pieza quede en su sitio al darle la vuelta, la máquina corta un molde:
+
+1. **Cara A:** graba y corta la pieza.
+2. **Molde:** corta el hueco, en espejo, en un cartón pegado a la base. Vigílalo, el cartón prende con facilidad.
+3. **Cara B:** gira la pieza como la página de un libro, métela en el hueco, enfoca y graba.
+
+No muevas el cartón entre los pasos 2 y 3. Si la pieza no entra o baila, cambia la **holgura del molde**.
+
+## Atajos
 
 | Tecla | Acción |
 |---|---|
-| Flechas | Mover 1 mm |
-| Mayús + flechas | Mover 10 mm |
-| Ctrl + flechas | Mover 0,1 mm |
+| Flechas | Mover 1 mm (Mayús 10 mm, Ctrl 0,1 mm) |
+| Rueda · Espacio y arrastrar | Zoom · Mover la vista |
+| Ctrl+Z · Ctrl+Y | Deshacer · Rehacer |
 | Supr | Quitar la pieza |
 
-<br clear="right">
+## Antes de grabar
+
+- El 0,0 es la esquina delantera izquierda. Sin homing no se puede grabar, y si algo se sale del área tampoco.
+- **Encuadrar** dibuja el rectángulo que ocupará el trabajo. **Luz %** es la potencia del punto; con 0 va apagado.
+- Los ajustes de **Material** son los del manual de la Kortek (2,5, 5 y 10 W). Los del contorno marcado y el cartón son orientativos. Haz siempre una prueba.
+- Si no encuentra la máquina, cierra CutLabX e instala el driver CH340 de la tarjeta TF.
+- **Simular** permite probarlo todo sin máquina. **Exportar G-code** guarda un `.nc` por hoja para la tarjeta TF.
 
 ## Instalar
 
@@ -58,21 +87,7 @@ npm install
 npm run exe
 ```
 
-Sale en `dist/Instalar-PiroLab.exe`. Al ejecutarlo se instala PiroLab y aparece su icono en el escritorio. No está firmado, así que Windows puede avisar: **Más información → Ejecutar de todas formas**.
-
-## Grabar
-
-![Trabajo en marcha con la máquina simulada](docs/grabando.png)
-
-1. Elige arriba a la derecha la potencia de tu láser y añade la imagen.
-2. Cierra CutLabX, conecta la máquina y pulsa **Conectar por USB**. Si no la encuentra, instala el driver CH340 de la tarjeta TF.
-3. Pulsa **Ir al origen (homing)**. Sin este paso no se puede grabar.
-4. Pulsa **Encuadrar** para ver sobre el material el rectángulo que va a ocupar. **Luz %** es la potencia del punto; con 0 va apagado.
-5. Enfoca el láser y pulsa **Grabar**. Puedes pausar o parar en cualquier momento.
-
-El 0,0 es la esquina delantera izquierda. Si algo se sale del área, PiroLab no deja grabar.
-
-**Sin máquina:** el botón **Simular** permite probarlo todo. **Exportar G-code** guarda un `.nc` para grabar desde la tarjeta TF.
+Sale en `dist/Instalar-PiroLab.exe`. No está firmado, así que Windows puede avisar: **Más información → Ejecutar de todas formas**.
 
 ## Para desarrollar
 
@@ -80,12 +95,15 @@ El 0,0 es la esquina delantera izquierda. Si algo se sale del área, PiroLab no 
 
 | Archivo | Contenido |
 |---|---|
-| `app/core.js` | Contornos, sombreado y generación de G-code |
+| `app/core.js` | Contornos, llaveros, sombreado y G-code |
+| `app/details.js` | Detección y trazado de líneas de detalle interiores |
+| `app/box.js` · `app/twoside.js` | Cajas y reparto en hojas · Molde para dos caras |
 | `app/grbl.js` | Comunicación con la máquina (GRBL, 115200 baudios) y simulador |
+| `app/toolpath.js` · `app/view3d.js` | Vista previa del recorrido · Caja en 3D |
 | `app/presets.js` | Ajustes de materiales |
 | `app/app.js`, `index.html`, `style.css` | Interfaz |
-| `main.js` | Ventana de escritorio y elección del puerto USB |
+| `main.js` | Ventana de escritorio y puerto USB |
 
 ---
 
-Proyecto independiente, sin relación con Genmitsu ni SainSmart.
+Proyecto independiente, sin relación con Genmitsu ni SainSmart. Incluye [three.js](https://threejs.org) (licencia MIT).

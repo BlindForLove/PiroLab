@@ -83,7 +83,7 @@ export function subjectMask(rgba, w, h, kind, threshold = 0.15) {
 }
 
 // Distancia euclídea exacta (Felzenszwalb) al píxel más cercano con mask === val
-function distanceTo(mask, w, h, val) {
+export function distanceTo(mask, w, h, val) {
   const INF = 1e12, g = new Float64Array(w * h), n = Math.max(w, h);
   for (let i = 0; i < g.length; i++) g[i] = mask[i] === val ? 0 : INF;
   const f = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
@@ -189,23 +189,80 @@ function contains(poly, [x, y]) {
   return c;
 }
 
+// Número de trozos sueltos que salen al cortar esos contornos
+export const pieces = loops => loops.filter((l, i) => !loops.some((o, j) => j !== i && contains(o, l[0]))).length;
+
 // Contornos en mm respecto a la esquina superior izquierda de la imagen (y hacia abajo).
-export function contours(rgba, w, h, mmPerPx, { kind = 'outer', offset = 0, threshold = 0.15, minArea = 1 } = {}) {
-  const src = subjectMask(rgba, w, h, kind, threshold);
-  const pad = Math.ceil(Math.max(0, offset) / mmPerPx) + 3, W = w + 2 * pad, HH = h + 2 * pad;
-  const m = new Uint8Array(W * HH);
-  let any = false;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (src[y * w + x]) { m[(y + pad) * W + x + pad] = 1; any = true; }
-  if (!any) return [];
-  const out = distanceTo(m, W, HH, 1), inn = distanceTo(m, W, HH, 0);
-  for (let i = 0; i < out.length; i++) out[i] = out[i] > 0 ? out[i] - 0.5 : 0.5 - inn[i];
-  smooth(out, W, HH);
-  let loops = isoLines(out, W, HH, offset / mmPerPx)
-    .map(l => simplify(l.map(([x, y]) => [(x + 0.5 - pad) * mmPerPx, (y + 0.5 - pad) * mmPerPx]), 0.03))
-    .filter(l => l.length > 3 && area(l) >= minArea);
+// kind: los de subjectMask, o 'circle' / 'rect' para una placa que rodea el dibujo.
+// ring: argolla de llavero { d: agujero, w: borde, ang: grados, 90 = arriba }.
+export function contours(rgba, w, h, mm, { kind = 'outer', offset = 0, threshold = 0.15, minArea = 1, ring = null } = {}) {
+  const plate = kind === 'circle' || kind === 'rect', outer = plate || kind === 'outer';
+  const src = subjectMask(rgba, w, h, outer ? 'outer' : kind, threshold);
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (src[y * w + x]) {
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  if (x1 < 0) return [];
+  const hw = (x1 - x0 + 1) / 2, hh = (y1 - y0 + 1) / 2, mx = x0 + hw - 0.5, my = y0 + hh - 0.5;
+  let rad = 0;
+  if (kind === 'circle') for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (src[y * w + x]) rad = Math.max(rad, Math.hypot(x - mx, y - my) + 0.5);
+  const r = ring ? ring.d / 2 / mm : 0, R = ring ? r + ring.w / mm : 0;
+  const pad = Math.ceil(Math.max(0, offset) / mm + 2 * R + 2 / mm + Math.max(0, rad - Math.min(hw, hh))) + 3;
+  const W = w + 2 * pad, H = h + 2 * pad, cx = mx + pad, cy = my + pad;
+
+  // Campo de distancias con signo, en píxeles: negativo dentro de la pieza
+  let F;
+  if (kind === 'circle') {
+    F = new Float64Array(W * H);
+    for (let i = 0; i < F.length; i++) F[i] = Math.hypot(i % W - cx, ((i / W) | 0) - cy) - rad;
+  } else if (kind === 'rect') {
+    F = new Float64Array(W * H);
+    const c = Math.min(2 / mm, hw / 2, hh / 2); // esquinas redondeadas
+    for (let i = 0; i < F.length; i++) {
+      const a = Math.abs(i % W - cx) - hw + c, b = Math.abs(((i / W) | 0) - cy) - hh + c;
+      F[i] = Math.hypot(Math.max(a, 0), Math.max(b, 0)) + Math.min(Math.max(a, b), 0) - c;
+    }
+  } else {
+    const m = new Uint8Array(W * H);
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) m[(y + pad) * W + x + pad] = src[y * w + x];
+    const inn = distanceTo(m, W, H, 0);
+    F = distanceTo(m, W, H, 1);
+    for (let i = 0; i < F.length; i++) F[i] = F[i] > 0 ? F[i] - 0.5 : 0.5 - inn[i];
+    smooth(F, W, H);
+  }
+
+  let hole = null;
+  if (ring) {
+    // Centro del agujero: viniendo desde fuera, donde queda a 1 mm del dibujo
+    const a = ring.ang * Math.PI / 180, ux = Math.cos(a), uy = -Math.sin(a), near = r + 1 / mm;
+    for (let s = Math.hypot(W, H); s > 0 && !hole; s -= 0.5) {
+      const x = Math.round(cx + ux * s), y = Math.round(cy + uy * s);
+      if (x >= 0 && y >= 0 && x < W && y < H && F[y * W + x] <= near) hole = [x, y];
+    }
+    if (!hole || F[hole[1] * W + hole[0]] < near - 2) { // el rayo sale por una abertura: usar el punto más saliente
+      let best = -Infinity;
+      for (let i = 0; i < F.length; i++) if (Math.abs(F[i] - near) <= 1) {
+        const x = i % W, y = (i / W) | 0, v = (x - cx) * ux + (y - cy) * uy;
+        if (v > best) { best = v; hole = [x, y]; }
+      }
+    }
+  }
+  const off = offset / mm, k = 2.5 / mm; // k: radio del empalme entre argolla y pieza
+  for (let i = 0; i < F.length; i++) {
+    let v = F[i] - off;
+    if (hole) {
+      const q = Math.hypot(i % W - hole[0], ((i / W) | 0) - hole[1]), b = q - R;
+      const t = Math.min(1, Math.max(0, 0.5 + 0.5 * (b - v) / k));
+      v = Math.max(b * (1 - t) + v * t - k * t * (1 - t), r - q);
+    }
+    F[i] = v;
+  }
+  const out = p => [(p[0] + 0.5 - pad) * mm, (p[1] + 0.5 - pad) * mm];
+  let loops = isoLines(F, W, H, 0).map(l => simplify(l.map(out), 0.03)).filter(l => l.length > 3 && area(l) >= minArea);
   loops.sort((a, b) => area(a) - area(b)); // primero lo de dentro
-  // Una separación grande puede cerrar bahías y dejar islas: en "solo exterior" sobran
-  if (kind === 'outer') loops = loops.filter((l, i) => !loops.some((o, j) => j > i && contains(o, l[0])));
+  // Una separación grande puede cerrar bahías y dejar islas: en "solo exterior" sobran (menos el agujero)
+  const c = hole && out(hole), max = Math.PI * (R * mm) ** 2;
+  if (outer) loops = loops.filter((l, i) => (c && area(l) < max && contains(l, c)) || !loops.some((o, j) => j > i && contains(o, l[0])));
   return loops;
 }
 
@@ -265,16 +322,18 @@ export class Job {
     L.push('M5 S0');
   }
 
-  // loops en coordenadas de máquina, cerrados (último punto = primero)
+  // Líneas en coordenadas de máquina. En las abiertas, las pasadas van y vuelven.
   paths(loops, { speed, power, passes = 1 }) {
     if (!loops.length) return;
     const L = this.lines, s = Math.round(power / 100 * this.sMax);
     L.push('M4 S0');
     for (const l of loops) {
       L.push(`G0 X${num(l[0][0])} Y${num(l[0][1])}`); this._time(...l[0], this.rapid);
-      for (let p = 0; p < passes; p++) for (let i = 1; i < l.length; i++) {
-        L.push(`${i === 1 && !p ? `G1 F${speed} S${s} ` : ''}X${num(l[i][0])}Y${num(l[i][1])}`);
-        this._time(...l[i], speed); this._burn(...l[i]);
+      const open = l[0][0] !== l.at(-1)[0] || l[0][1] !== l.at(-1)[1], n = l.length;
+      for (let p = 0; p < passes; p++) for (let i = 1; i < n; i++) {
+        const q = l[open && p % 2 ? n - 1 - i : i];
+        L.push(`${i === 1 && !p ? `G1 F${speed} S${s} ` : ''}X${num(q[0])}Y${num(q[1])}`);
+        this._time(...q, speed); this._burn(...q);
       }
       this._burn(...l[0]);
     }

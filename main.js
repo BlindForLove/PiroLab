@@ -10,6 +10,7 @@ function open() {
   Menu.setApplicationMenu(null);
   const win = new BrowserWindow({
     width: 1400, height: 900, minWidth: 900, minHeight: 600, backgroundColor: '#23272b', show: false,
+    icon: path.join(__dirname, 'app', 'icon.png'),
     webPreferences: { backgroundThrottling: false }, // no frenar el envío al minimizar
   });
   win.maximize();
