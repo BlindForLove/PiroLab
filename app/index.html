@@ -241,6 +241,7 @@
     </div>
 
     <div class="zoom-ctl">
+      <button type="button" id="realView" title="Oculta las guías de colores y simula cómo quedará quemada la pieza según la madera, velocidad y potencia">Acabado</button>
       <span id="zoomVal">100 %</span>
       <button type="button" id="fitBed" title="Ajustar toda la mesa a la pantalla">Ver todo</button>
     </div>
@@ -290,6 +291,9 @@
     <div class="side-block">
       <div class="side-title">Láser y mesa</div>
       <div class="grid">
+        <label class="wide">Estilo de madera
+          <select id="woodType"></select>
+        </label>
         <label>Potencia láser
           <select id="watt">
             <option value="2.5">2,5 W</option>
@@ -367,7 +371,12 @@
         <button type="button" id="pvModeWood">En madera</button>
       </div>
       <label class="chk" style="margin-top:8px"><input id="pvRapids" type="checkbox" checked> Desplazamientos rápidos</label>
-      <p id="pvLegendWood" class="hint" hidden>Simula cómo queda el grabado y el corte sobre la madera.</p>
+      <div id="pvLegendWood" class="wood-pv-box" hidden>
+        <label class="wood-pv-lbl">Estilo de madera
+          <select id="pvWoodType"></select>
+        </label>
+        <div id="pvWoodDiag" class="wood-diag"></div>
+      </div>
       <div id="pvLegendOp" class="legend">
         <span><i class="lg" style="background:#4db3ff"></i>Contorno</span>
         <span><i class="lg" style="background:#d8dce0"></i>Sombreado</span>

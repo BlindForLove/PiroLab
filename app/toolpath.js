@@ -1,5 +1,6 @@
 // Parseo y renderizado rápido del G-code real para la vista previa.
 // Soporta trabajos de más de un millón de líneas mediante arrays tipados y caché incremental.
+import { getWood, calcFluence, burnResponse } from './wood.js';
 
 export const KIND_RAPID = 0;
 export const KIND_OUTLINE = 1;
@@ -40,16 +41,6 @@ const PWR_COLORS = Array.from({ length: 32 }, (_, i) => {
   return `rgb(${r},${g},${b})`;
 });
 
-// Paleta de quemado sobre madera (0..31): tostado suave -> pirograbado oscuro
-const WOOD_COLORS = Array.from({ length: 32 }, (_, i) => {
-  const t = (i + 1) / 32;
-  const r = Math.round(115 - 78 * t);
-  const g = Math.round(68 - 50 * t);
-  const b = Math.round(30 - 23 * t);
-  const a = (0.16 + 0.78 * (t ** 0.85)).toFixed(3);
-  return `rgba(${r},${g},${b},${a})`;
-});
-
 // Parseo de una sola pasada sin asignaciones intermedias por línea.
 export function parseToolpath(lines, ops = [], sMax = 1000) {
   const n = lines.length;
@@ -59,10 +50,11 @@ export function parseToolpath(lines, ops = [], sMax = 1000) {
   const y1 = new Float32Array(n);
   const kind = new Uint8Array(n);
   const power = new Uint8Array(n);
+  const feed = new Uint16Array(n);
   const lineIdx = new Int32Array(n);
 
   let count = 0;
-  let x = 0, y = 0, s = 0, g = 0, abs = true, laserOn = false;
+  let x = 0, y = 0, s = 0, f = 1000, g = 0, abs = true, laserOn = false;
   let opIdx = 0;
   const opCount = ops.length;
   const invS = sMax > 0 ? 255 / sMax : 0;
@@ -105,6 +97,8 @@ export function parseToolpath(lines, ops = [], sMax = 1000) {
             } else if (letter === 77) { // M
               if (val === 3 || val === 4) laserOn = true;
               else if (val === 5 || val === 2 || val === 30) laserOn = false;
+            } else if (letter === 70) { // F
+              f = Math.max(1, Math.min(65535, Math.round(val)));
             } else if (letter === 83) { // S
               s = val;
             } else if (letter === 88) { // X
@@ -129,6 +123,7 @@ export function parseToolpath(lines, ops = [], sMax = 1000) {
       y1[count] = ny;
       kind[count] = burning ? curOp : KIND_RAPID;
       power[count] = burning ? Math.max(1, Math.min(255, Math.round(s * invS))) : 0;
+      feed[count] = f;
       lineIdx[count] = i;
       count++;
       x = nx;
@@ -145,6 +140,7 @@ export function parseToolpath(lines, ops = [], sMax = 1000) {
     y1: y1.subarray(0, count),
     kind: kind.subarray(0, count),
     power: power.subarray(0, count),
+    feed: feed.subarray(0, count),
     lineIdx: lineIdx.subarray(0, count),
   };
 }
@@ -183,11 +179,61 @@ export class ToolpathRenderer {
     }
   }
 
-  _drawRange(from, to, V, bedH, D, colorMode, showRapids) {
+  _drawRange(from, to, V, bedH, D, colorMode, showRapids, woodOpts) {
     if (to <= from) return;
     const tp = this.tp, ctx = this.octx;
-    const { x0, y0, x1, y1, kind, power } = tp;
+    const { x0, y0, x1, y1, kind, power, feed } = tp;
     const vx = V.x, vy = V.y, vk = V.k;
+    const isWood = colorMode === 'wood';
+    const woodId = woodOpts?.wood || 'tilo';
+    const watt = +(woodOpts?.watt || 10);
+    const interval = +(woodOpts?.interval || 0.1);
+    const wInfo = isWood ? getWood(woodId) : null;
+    const woodStyleCache = isWood ? new Map() : null;
+
+    const getWoodSeg = (k, pwrByte, fMmMin, segLen) => {
+      const isDot = segLen < 0.06;
+      const qF = Math.max(20, Math.round((fMmMin || 1000) / 25) * 25);
+      const qP = pwrByte >> 2;
+      const key = (k << 24) | (isDot ? (1 << 23) : 0) | (qP << 16) | qF;
+      let hit = woodStyleCache.get(key);
+      if (hit) return hit;
+      const pwrPct = (pwrByte / 255) * 100;
+      if (k === KIND_CUT) {
+        const { fluence, lineJ } = calcFluence({ watt, power: pwrPct, speed: qF, mode: 'cut' });
+        const through = lineJ >= wInfo.cutJ * 0.85;
+        if (through) {
+          hit = { style: 'rgba(14, 10, 8, 0.96)', w: Math.max(1.1, vk * 0.24), halo: 'rgba(85, 44, 14, 0.22)' };
+        } else {
+          const br = burnResponse(woodId, fluence);
+          hit = { style: `rgba(${br.r},${br.g},${br.b},${br.alpha.toFixed(3)})`, w: Math.max(0.7, vk * 0.16), halo: null };
+        }
+      } else if (isDot) {
+        const dotMs = Math.max(1, (0.03 * 60000) / qF);
+        const { fluence } = calcFluence({ watt, power: pwrPct, dotMs, mode: 'dots' });
+        const br = burnResponse(woodId, fluence);
+        const grow = 1 + br.overburn * 0.55;
+        hit = {
+          style: `rgba(${br.r},${br.g},${br.b},${Math.min(0.98, br.alpha + 0.08).toFixed(3)})`,
+          w: Math.max(1.15, vk * 0.19 * grow),
+          halo: br.overburn > 0.2 ? `rgba(${wInfo.toast[0]},${wInfo.toast[1]},${wInfo.toast[2]},${(br.overburn * 0.22).toFixed(3)})` : null,
+        };
+      } else {
+        const mode = k === KIND_SHADE ? 'raster' : 'vector';
+        const { fluence } = calcFluence({ watt, power: pwrPct, speed: qF, interval, mode });
+        const br = burnResponse(woodId, fluence);
+        const baseMm = k === KIND_SHADE ? Math.max(0.105, interval * 1.02) : (0.14 + br.overburn * 0.14);
+        hit = {
+          style: `rgba(${br.r},${br.g},${br.b},${br.alpha.toFixed(3)})`,
+          w: Math.max(0.55, vk * baseMm),
+          halo: k !== KIND_SHADE && br.overburn > 0.18
+            ? `rgba(${wInfo.toast[0]},${wInfo.toast[1]},${wInfo.toast[2]},${(br.overburn * 0.24).toFixed(3)})`
+            : null,
+        };
+      }
+      woodStyleCache.set(key, hit);
+      return hit;
+    };
 
     ctx.save();
     ctx.setTransform(D, 0, 0, D, 0, 0);
@@ -228,17 +274,26 @@ export class ToolpathRenderer {
         }
         const style = 'rgba(130, 145, 160, 0.45)';
         if (activeStyle !== style || !activeRapid || segsInPath >= 4096) startStyle(style, true, 0.8);
+      } else if (isWood) {
+        const segLen = Math.hypot(x1[i] - x0[i], y1[i] - y0[i]);
+        const ws = getWoodSeg(k, power[i], feed[i], segLen);
+        if (ws.halo) {
+          flush();
+          ctx.save();
+          ctx.strokeStyle = ws.halo;
+          ctx.lineWidth = ws.w * 2.4;
+          ctx.beginPath();
+          ctx.moveTo(vx + x0[i] * vk, vy + (bedH - y0[i]) * vk);
+          ctx.lineTo(vx + x1[i] * vk, vy + (bedH - y1[i]) * vk);
+          ctx.stroke();
+          ctx.restore();
+          activeStyle = null;
+        }
+        if (activeStyle !== ws.style || activeRapid || activeWidth !== ws.w || segsInPath >= 4096) startStyle(ws.style, false, ws.w);
       } else {
-        const isWood = colorMode === 'wood';
         const isDot = Math.hypot(x1[i] - x0[i], y1[i] - y0[i]) < 0.06;
-        const style = isWood
-          ? (k === KIND_CUT ? '#190b03' : WOOD_COLORS[power[i] >> 3])
-          : colorMode === 'power' ? PWR_COLORS[power[i] >> 3] : OP_COLOR[k];
-        const w = isDot
-          ? Math.max(isWood ? 1.3 : 1.6, vk * 0.24)
-          : isWood
-            ? Math.max(0.55, vk * (k === KIND_CUT ? 0.24 : k === KIND_SHADE ? 0.105 : 0.18))
-            : Math.max(1, Math.min(2.2, vk * 0.25));
+        const style = colorMode === 'power' ? PWR_COLORS[power[i] >> 3] : OP_COLOR[k];
+        const w = isDot ? Math.max(1.6, vk * 0.24) : Math.max(1, Math.min(2.2, vk * 0.25));
         if (activeStyle !== style || activeRapid || activeWidth !== w || segsInPath >= 4096) startStyle(style, false, w);
       }
       const ax = vx + x0[i] * vk, ay = vy + (bedH - y0[i]) * vk;
@@ -262,8 +317,9 @@ export class ToolpathRenderer {
   }
 
   // Devuelve el canvas con los segmentos 0..target dibujados.
-  render(tp, target, w, h, D, V, bedH, colorMode, showRapids) {
-    const key = `${V.k.toFixed(4)}|${V.x.toFixed(2)}|${V.y.toFixed(2)}|${bedH}|${colorMode}|${showRapids ? 1 : 0}`;
+  render(tp, target, w, h, D, V, bedH, colorMode, showRapids, woodOpts = null) {
+    const wKey = colorMode === 'wood' && woodOpts ? `|${woodOpts.wood}|${woodOpts.watt}|${woodOpts.interval || 0.1}` : '';
+    const key = `${V.k.toFixed(4)}|${V.x.toFixed(2)}|${V.y.toFixed(2)}|${bedH}|${colorMode}|${showRapids ? 1 : 0}${wKey}`;
     this._ensureOff(w, h, key, tp);
     if (!tp || !tp.count) return this.off;
 
@@ -284,7 +340,7 @@ export class ToolpathRenderer {
       }
     }
     if (clamped > this.drawn) {
-      this._drawRange(this.drawn, clamped, V, bedH, D, colorMode, showRapids);
+      this._drawRange(this.drawn, clamped, V, bedH, D, colorMode, showRapids, woodOpts);
       this.drawn = clamped;
     }
     return this.off;

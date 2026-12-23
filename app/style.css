@@ -788,11 +788,12 @@ details.sec .body,
   -webkit-backdrop-filter: var(--blur);
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 999px;
-  padding: 4px 5px 4px 11px;
+  padding: 4px 5px;
   font-size: 12px;
   box-shadow: var(--shadow-float);
   z-index: 4;
 }
+#pvStage .zoom-ctl { padding-left: 11px; }
 .zoom-ctl span {
   color: var(--dim);
   font-weight: 500;
@@ -803,6 +804,12 @@ details.sec .body,
   padding: 3px 10px;
   font-size: 11.5px;
   border-radius: 999px;
+}
+#realView.on {
+  background: linear-gradient(180deg, #ffb840, #ff9f0a);
+  color: #1c1200;
+  border-color: rgba(255, 190, 80, 0.7);
+  font-weight: 600;
 }
 
 .board-warn {
@@ -1503,6 +1510,51 @@ dialog p {
   padding: 8px 11px;
   font-weight: 600;
   font-size: 12.5px;
+}
+
+.wood-pv-box {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wood-pv-lbl {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--dim);
+}
+.wood-diag {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wd-item {
+  background: rgba(118, 122, 140, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 11px;
+  padding: 7px 10px;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+.wd-item strong {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  margin-bottom: 2px;
+  color: var(--tx);
+}
+.wd-item.warn {
+  background: rgba(255, 159, 10, 0.14);
+  border-color: rgba(255, 159, 10, 0.36);
+  color: #ffe4b5;
+}
+.wd-item.bad {
+  background: rgba(255, 69, 58, 0.15);
+  border-color: rgba(255, 69, 58, 0.4);
+  color: #ffd4d0;
 }
 
 @media (max-width: 1180px) {

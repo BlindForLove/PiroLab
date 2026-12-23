@@ -27,9 +27,11 @@ Si trabajas con un retal o una tabla concreta (por ejemplo, **16 × 11 cm** o **
 
 - Pon sus medidas y colócala en cualquier sitio de la mesa arrastrando su etiqueta, escribiendo **X / Y** o llevando el cabezal a tu madera real y pulsando **Esquina al láser** o **Centro al láser** (sin depender de pegarla al 0,0 del homing).
 - Coloca la imagen encima, pulsa **En tabla** para centrarla sobre la madera y usa **Encuadrar tabla** para comprobar con el punto de luz dónde cae la tabla física. Si el diseño se sale de la madera, PiroLab te avisa.
-- En **Vista previa → En madera** ves el quemado real del recorrido directamente sobre tu tabla.
+- En **Vista previa → En madera** (o pulsando **Acabado** arriba a la derecha en *Preparar*) ves una **simulación física aproximada de cómo va a quedar realmente quemada la pieza** según el **estilo de madera** (*Tilo*, *Abedul*, *Pino*, *Bambú*, *Haya*, *Roble*, *Cerezo*, *Nogal oscuro* o *DM/MDF*), los vatios del láser, la **potencia %**, la **velocidad (`mm/min`)** y las **pasadas**, con avisos automáticos si el quemado va a quedar muy flojo, si falta contraste en maderas oscuras, si va a carbonizar/ahumar bordes o si el corte no llegará a atravesar.
 
 ![Vista previa del quemado sobre la madera](docs/madera.png)
+
+![Comparativa de maderas, potencias y velocidades](docs/maderas.png)
 
 ## Contornos
 
@@ -110,6 +112,7 @@ Con [Node.js](https://nodejs.org): `npm install`, `npm start` abre el programa, 
 | `app/box.js` · `app/twoside.js` | Cajas y reparto en hojas · Molde para dos caras |
 | `app/grbl.js` | Comunicación con la máquina (GRBL, 115200 baudios) y simulador |
 | `app/toolpath.js` · `app/view3d.js` | Vista previa del recorrido · Caja en 3D |
+| `app/wood.js` | Simulación física de estilos de madera, quemado térmico y corte |
 | `app/presets.js` | Ajustes de materiales |
 | `app/app.js`, `index.html`, `style.css` | Interfaz |
 | `main.js` | Ventana de escritorio y puerto USB |

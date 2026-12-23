@@ -6,11 +6,13 @@ import { jig, fitInside } from './twoside.js';
 import { ENGRAVE, CUT } from './presets.js';
 import { parseToolpath, ToolpathRenderer, KIND_RAPID, OP_COLOR, OP_NAME } from './toolpath.js';
 import { BoxViewer3D } from './view3d.js';
+import { WOOD_LIST, getWood, calcFluence, burnResponse, diagnoseOp, paintWoodGrain } from './wood.js';
 
 const $ = id => document.getElementById(id), RAPID = 7000;
 const defaultBoard = () => ({ on: false, x: 20, y: 20, w: 160, h: 110, link: true });
-const cfg = { watt: '10', sMax: 1000, maxX: 0, maxY: 0, accel: 800, bedW: 200, bedH: 150, fp: 1, air: true, board: defaultBoard() };
+const cfg = { watt: '10', wood: 'tilo', sMax: 1000, maxX: 0, maxY: 0, accel: 800, bedW: 200, bedH: 150, fp: 1, air: true, board: defaultBoard() };
 try { Object.assign(cfg, JSON.parse(localStorage.laserCfg || '{}')); } catch {}
+if (!WOOD_LIST.some(w => w.id === cfg.wood)) cfg.wood = 'tilo';
 cfg.board = { ...defaultBoard(), ...(cfg.board || {}) };
 let board = { ...cfg.board };
 const saveCfg = () => { cfg.board = { ...board }; localStorage.laserCfg = JSON.stringify(cfg); };
@@ -18,6 +20,7 @@ const saveCfg = () => { cfg.board = { ...board }; localStorage.laserCfg = JSON.s
 let objs = [], sel = null, anchor = [0, 0];
 let curSheet = 0, sheetCount = 1, nextId = 1;
 let activeTab = 'prepare';
+let realView = false;
 let g = null, simulated = false, busy = false;
 let liveOv = { feed: 100, power: 100 };
 let preparedJob = null, preparedTp = null, jobStale = false, pending = null;
@@ -827,6 +830,13 @@ function syncBoardUI() {
   } else if (boardOverhangsBed()) {
     w.textContent = `La tabla sobresale del recorrido (${cfg.bedW} × ${cfg.bedH} mm); graba dentro de la zona clara`;
     w.hidden = false;
+  } else if (realView) {
+    const diags = sheetWoodDiagnostics(curSheet);
+    const issue = diags.find(d => !d.ok);
+    w.textContent = issue
+      ? `⚠ ${issue.opLabel}: ${issue.text}`
+      : `Acabado estimado en ${getWood(cfg.wood).name} (${cfg.watt.replace('.', ',')} W)`;
+    w.hidden = false;
   } else {
     w.hidden = true;
   }
@@ -1218,6 +1228,12 @@ function computeBedView(W, H, cObj, outV, padL = 96, padR = 26, padT = 38, padB 
 }
 function resetBedCam() { cam.zoom = 1; cam.panX = 0; cam.panY = 0; draw(); }
 $('fitBed').onclick = resetBedCam;
+$('realView').onclick = () => {
+  realView = !realView;
+  $('realView').classList.toggle('on', realView);
+  syncBoardUI();
+  draw();
+};
 
 function draw() { raf ||= requestAnimationFrame(() => { raf = 0; paint(); }); }
 function later() {
@@ -1244,23 +1260,56 @@ function preview(o) {
   }
   if (o.shade.on) {
     const L = levels(o);
-    if (L !== o.lv) {
+    const picKey = JSON.stringify([cfg.wood, cfg.watt, o.shade.mode, o.shade.pMax, o.shade.pMin, o.shade.speed, o.shade.passes, o.shade.interval, o.shade.dotMs]);
+    if (L !== o.lv || o.picKey !== picKey) {
       if (L.pts) {
+        const { fluence } = calcFluence({ watt: cfg.watt, power: o.shade.pMax, dotMs: o.shade.dotMs, passes: o.shade.passes, mode: 'dots' });
+        const br = burnResponse(cfg.wood, fluence);
+        const wInfo = getWood(cfg.wood);
         const pxPerMm = Math.min(14, Math.max(5, 900 / Math.max(L.bW, L.bH)));
         const c = new OffscreenCanvas(Math.max(1, Math.round(L.bW * pxPerMm)), Math.max(1, Math.round(L.bH * pxPerMm)));
         const x = c.getContext('2d');
-        x.fillStyle = 'rgba(45, 24, 10, 0.88)';
-        const rad = Math.max(0.7, 0.13 * pxPerMm);
+        const grow = 1 + br.overburn * 0.55;
+        const rad = Math.max(0.65, 0.125 * pxPerMm * grow);
+        if (br.overburn > 0.18) {
+          x.fillStyle = `rgba(${wInfo.toast[0]},${wInfo.toast[1]},${wInfo.toast[2]},${(br.overburn * 0.22).toFixed(3)})`;
+          for (const [px, py] of L.pts) {
+            x.beginPath();
+            x.arc(px * pxPerMm, (L.bH - py) * pxPerMm, rad * 1.9, 0, Math.PI * 2);
+            x.fill();
+          }
+        }
+        x.fillStyle = `rgba(${br.r}, ${br.g}, ${br.b}, ${Math.min(0.98, br.alpha + 0.06).toFixed(3)})`;
         for (const [px, py] of L.pts) {
           x.beginPath();
           x.arc(px * pxPerMm, (L.bH - py) * pxPerMm, rad, 0, Math.PI * 2);
           x.fill();
         }
-        o.lv = L; o.pic = c;
+        o.lv = L; o.picKey = picKey; o.pic = c;
       } else {
         const c = new OffscreenCanvas(L.W, L.H), x = c.getContext('2d'), im = x.createImageData(L.W, L.H);
-        for (let i = 0, q = 0; i < L.l.length; i++, q += 4) { im.data[q] = 45; im.data[q + 1] = 26; im.data[q + 2] = 12; im.data[q + 3] = L.l[i]; }
-        x.putImageData(im, 0, 0); o.lv = L; o.pic = c;
+        const isGray = o.shade.mode === 'gray';
+        const lutR = new Uint8Array(256), lutG = new Uint8Array(256), lutB = new Uint8Array(256), lutA = new Uint8Array(256);
+        for (let v = 1; v < 256; v++) {
+          const pwr = isGray ? (o.shade.pMin + (o.shade.pMax - o.shade.pMin) * (v / 255)) : o.shade.pMax;
+          const { fluence } = calcFluence({
+            watt: cfg.watt, power: pwr, speed: o.shade.speed,
+            passes: o.shade.passes, interval: o.shade.interval, mode: 'raster',
+          });
+          const br = burnResponse(cfg.wood, fluence);
+          lutR[v] = br.r; lutG[v] = br.g; lutB[v] = br.b;
+          lutA[v] = Math.round(br.alpha * (isGray ? 255 : v));
+        }
+        for (let i = 0, q = 0; i < L.l.length; i++, q += 4) {
+          const v = L.l[i];
+          if (!v) continue;
+          im.data[q] = lutR[v];
+          im.data[q + 1] = lutG[v];
+          im.data[q + 2] = lutB[v];
+          im.data[q + 3] = lutA[v];
+        }
+        x.putImageData(im, 0, 0);
+        o.lv = L; o.picKey = picKey; o.pic = c;
       }
     }
     p.pic = o.pic;
@@ -1326,31 +1375,18 @@ function drawLaserReticle(c, x, y, active = true) {
 }
 
 function drawWoodPlank(c, rx, ry, rw, rh) {
+  const w = getWood(cfg.wood);
   c.save();
   c.shadowColor = 'rgba(0, 0, 0, 0.45)';
   c.shadowBlur = 22;
   c.shadowOffsetY = 6;
-  c.fillStyle = '#e9d3ad';
+  c.fillStyle = `rgb(${w.base[0]},${w.base[1]},${w.base[2]})`;
   c.fillRect(rx, ry, rw, rh);
-  c.shadowColor = 'transparent';
-  c.shadowBlur = 0;
-  c.shadowOffsetY = 0;
-
-  // Vetas suaves para distinguir la tabla del área metálica
-  c.beginPath();
-  c.rect(rx, ry, rw, rh);
-  c.clip();
-  c.strokeStyle = 'rgba(140, 96, 46, 0.11)';
-  c.lineWidth = 1;
-  const step = Math.max(7, Math.min(18, rh / 9));
-  for (let y = ry + step * 0.6, i = 0; y < ry + rh; y += step, i++) {
-    c.beginPath();
-    c.moveTo(rx, y);
-    c.bezierCurveTo(rx + rw * 0.33, y + (i % 2 ? 2.5 : -2.5), rx + rw * 0.66, y + (i % 2 ? -2 : 2), rx + rw, y + (i % 3 - 1));
-    c.stroke();
-  }
   c.restore();
-  c.strokeStyle = 'rgba(156, 120, 72, 0.88)';
+
+  paintWoodGrain(c, cfg.wood, rx, ry, rw, rh);
+
+  c.strokeStyle = `rgba(${w.grainCol[0]}, ${w.grainCol[1]}, ${w.grainCol[2]}, 0.85)`;
   c.lineWidth = 1.25;
   c.strokeRect(rx, ry, rw, rh);
 }
@@ -1499,13 +1535,46 @@ function paint() {
       }
       if (p.pic && o.shade?.on) ctx.drawImage(p.pic, 0, 0, p.w, p.h);
       for (const op of ['outline', 'detail', 'cut']) if (p[op] && o[op]?.on) {
-        ctx.strokeStyle = COL[op];
-        ctx.lineWidth = 2 / V.k;
-        ctx.stroke(p[op]);
+        if (realView) {
+          const wInfo = getWood(cfg.wood);
+          if (op === 'cut') {
+            const diag = diagnoseOp(cfg.wood, 'cut', o.cut, cfg.watt);
+            if (diag.cutThrough) {
+              ctx.strokeStyle = `rgba(${wInfo.toast[0]},${wInfo.toast[1]},${wInfo.toast[2]},0.30)`;
+              ctx.lineWidth = Math.max(0.55, 2.2 / V.k);
+              ctx.stroke(p[op]);
+              ctx.strokeStyle = 'rgba(14, 10, 8, 0.96)';
+              ctx.lineWidth = Math.max(0.28, 1.35 / V.k);
+              ctx.stroke(p[op]);
+            } else {
+              const { fluence } = calcFluence({ watt: cfg.watt, power: o.cut.power, speed: o.cut.speed, passes: o.cut.passes, mode: 'cut' });
+              const br = burnResponse(cfg.wood, fluence);
+              ctx.strokeStyle = `rgba(${br.r},${br.g},${br.b},${br.alpha.toFixed(3)})`;
+              ctx.lineWidth = Math.max(0.18, 1.0 / V.k);
+              ctx.stroke(p[op]);
+            }
+          } else {
+            const { fluence } = calcFluence({ watt: cfg.watt, power: o[op].power, speed: o[op].speed, passes: o[op].passes, mode: 'vector' });
+            const br = burnResponse(cfg.wood, fluence);
+            const widthMm = 0.16 + br.overburn * 0.16;
+            if (br.overburn > 0.16) {
+              ctx.strokeStyle = `rgba(${wInfo.toast[0]},${wInfo.toast[1]},${wInfo.toast[2]},${(br.overburn * 0.25).toFixed(3)})`;
+              ctx.lineWidth = Math.max(widthMm * 2.2, 2.4 / V.k);
+              ctx.stroke(p[op]);
+            }
+            ctx.strokeStyle = `rgba(${br.r},${br.g},${br.b},${br.alpha.toFixed(3)})`;
+            ctx.lineWidth = Math.max(widthMm, 1.15 / V.k);
+            ctx.stroke(p[op]);
+          }
+        } else {
+          ctx.strokeStyle = COL[op];
+          ctx.lineWidth = 2 / V.k;
+          ctx.stroke(p[op]);
+        }
       }
       ctx.restore();
     }
-    if (o.type === 'panel' && b.w * V.k > 44 && b.h * V.k > 20) {
+    if (o.type === 'panel' && b.w * V.k > 44 && b.h * V.k > 20 && !realView) {
       const hasChild = cur.some(c => c.on === o.id);
       ctx.save();
       ctx.font = `500 11px ${CANVAS_FONT}`;
@@ -1521,7 +1590,7 @@ function paint() {
       }
       ctx.restore();
     }
-    if (o === sel) {
+    if (o === sel && !realView) {
       const rx = sx(b.x), ry = sy(b.y + b.h), rw = b.w * V.k, rh = b.h * V.k;
       ctx.save();
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
@@ -1749,7 +1818,9 @@ function paintPreview() {
 
   if (preparedTp && preparedTp.count > 0) {
     const showRap = pvColorMode === 'wood' ? false : pvShowRapids;
-    const off = pvRenderer.render(preparedTp, pvStep, w, h, D, PV, cfg.bedH, pvColorMode, showRap);
+    const sampleShade = sheetObjs(preparedJob?.sheet ?? curSheet).find(o => o.type !== 'panel' && o.shade?.on);
+    const woodOpts = { wood: cfg.wood, watt: cfg.watt, interval: sampleShade?.shade?.interval || 0.1 };
+    const off = pvRenderer.render(preparedTp, pvStep, w, h, D, PV, cfg.bedH, pvColorMode, showRap, woodOpts);
     pvCtx.save();
     pvCtx.setTransform(1, 0, 0, 1, 0, 0);
     pvCtx.drawImage(off, 0, 0);
@@ -1784,6 +1855,44 @@ function updatePvInfo() {
   $('pvInfo').textContent = `Línea ${ln.toLocaleString('es-ES')} / ${preparedTp.totalLines.toLocaleString('es-ES')} · ${opTxt}`;
 }
 
+function sheetWoodDiagnostics(s = curSheet) {
+  const items = sheetObjs(s).filter(o => o.fixed !== 'guide');
+  const out = [];
+  const seen = new Set();
+  const labels = { outline: 'Contorno', shade: 'Sombreado', detail: 'Detalles', cut: 'Corte' };
+  for (const o of items) {
+    if (o.type === 'panel') {
+      if (o.cut?.on && !seen.has('cut')) {
+        seen.add('cut');
+        out.push({ op: 'cut', opLabel: 'Corte', ...diagnoseOp(cfg.wood, 'cut', o.cut, cfg.watt) });
+      }
+      continue;
+    }
+    for (const op of ['outline', 'shade', 'detail', 'cut']) {
+      if (o[op]?.on && !seen.has(op)) {
+        seen.add(op);
+        out.push({ op, opLabel: labels[op], ...diagnoseOp(cfg.wood, op, o[op], cfg.watt) });
+      }
+    }
+  }
+  return out;
+}
+function renderWoodDiagUI() {
+  const boxEl = $('pvWoodDiag');
+  if (!boxEl) return;
+  const s = preparedJob ? preparedJob.sheet : curSheet;
+  const diags = sheetWoodDiagnostics(s);
+  if (!diags.length) {
+    boxEl.innerHTML = '<p class="hint" style="margin:0">Activa una operación en la hoja para ver cómo responde esta madera.</p>';
+    return;
+  }
+  boxEl.innerHTML = diags.map(d => {
+    const cls = d.level === 'bad' ? 'wd-item bad' : d.level === 'warn' ? 'wd-item warn' : 'wd-item';
+    const badge = d.level === 'good' ? '✓' : '⚠';
+    return `<div class="${cls}"><strong><span>${d.opLabel}</span><span>${badge}</span></strong><div>${d.text}</div></div>`;
+  }).join('');
+}
+
 function updatePreviewUI() {
   const has = !!preparedJob && !!preparedTp;
   const stale = has && (jobStale || preparedJob.sheet !== curSheet);
@@ -1813,6 +1922,7 @@ function updatePreviewUI() {
 
   $('pvSummary').innerHTML = `
     <div class="sum-row"><span>Hoja</span><strong>Hoja ${j.sheet + 1} de ${totalSheetsCount()}</strong></div>
+    <div class="sum-row"><span>Madera</span><strong>${getWood(cfg.wood).name}</strong></div>
     <div class="sum-row"><span>Tiempo total</span><strong>${durPrecise(j.seconds)}</strong></div>
     <div class="sum-ops">${opsHtml}</div>
     <div class="sum-row"><span>Tamaño</span><strong>${(b.x1 - b.x0).toFixed(1)} × ${(b.y1 - b.y0).toFixed(1)} mm</strong></div>
@@ -1822,6 +1932,7 @@ function updatePreviewUI() {
     <div class="sum-row"><span>Líneas G-code</span><strong>${j.lines.length.toLocaleString('es-ES')}</strong></div>
     <p class="hint">Al pulsar Grabar se enviará exactamente este recorrido.</p>
   `;
+  renderWoodDiagUI();
 }
 
 function stopPvPlay() {
@@ -2084,6 +2195,7 @@ $('boxBtn').onclick = () => {
   boxDlg.showModal();
   boxViewer?.dispose();
   boxViewer = new BoxViewer3D($('bx3d'));
+  boxViewer.setWood(getWood(cfg.wood).base);
   updateBoxPreview(true);
 };
 
@@ -2161,6 +2273,7 @@ $('saveP').onclick = guard(() => {
   save(base() + '.laser', JSON.stringify({
     v: 2,
     sheetCount: totalSheetsCount(),
+    wood: cfg.wood,
     board: { ...board },
     objs: objs.map(cloneObjData),
   }));
@@ -2209,6 +2322,12 @@ $('fileP').onchange = guard(async e => {
     curSheet = 0;
     sheetCount = Math.max(1, parsed.sheetCount || 1, maxUsedSheet() + 1);
     if (parsed.board) { board = { ...defaultBoard(), ...parsed.board }; saveCfg(); }
+    if (parsed.wood && WOOD_LIST.some(w => w.id === parsed.wood)) {
+      cfg.wood = parsed.wood;
+      $('woodType').value = cfg.wood;
+      $('pvWoodType').value = cfg.wood;
+      saveCfg();
+    }
     preparedJob = null; preparedTp = null; jobStale = false;
     pvRenderer.reset();
     sel = sheetObjs(0)[0] || objs[0] || null;
@@ -2227,6 +2346,25 @@ const st = $('stage');
 st.ondragover = e => { e.preventDefault(); st.classList.add('drop'); };
 st.ondragleave = () => { st.classList.remove('drop'); };
 st.ondrop = e => { e.preventDefault(); st.classList.remove('drop'); addFiles([...e.dataTransfer.files]); };
+
+// Selector de estilo de madera (sincronizado entre Preparar y Vista previa)
+for (const selId of ['woodType', 'pvWoodType']) {
+  const el = $(selId);
+  el.replaceChildren(...WOOD_LIST.map(w => new Option(w.name, w.id)));
+  el.value = cfg.wood;
+  el.onchange = () => {
+    cfg.wood = el.value;
+    $('woodType').value = cfg.wood;
+    $('pvWoodType').value = cfg.wood;
+    saveCfg();
+    pvRenderer.reset();
+    sheetObjs(curSheet).forEach(preview);
+    syncBoardUI();
+    renderWoodDiagUI();
+    draw();
+    if (activeTab === 'preview') { updatePreviewUI(); drawPreview(); }
+  };
+}
 
 for (const k of ['watt', 'sMax', 'bedW', 'bedH', 'fp', 'air']) {
   const i = $(k);
@@ -2256,6 +2394,7 @@ for (const k of ['watt', 'sMax', 'bedW', 'bedH', 'fp', 'air']) {
     }
     saveCfg();
     presets();
+    if (k === 'watt') { pvRenderer.reset(); later(); renderWoodDiagUI(); }
     if (k === 'bedW' || k === 'bedH' || k === 'air' || k === 'sMax') invalidateJob();
     syncBoardUI();
     draw();

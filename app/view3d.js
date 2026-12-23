@@ -82,6 +82,10 @@ export class BoxViewer3D {
     this.renderer.setSize(w, h, false);
   }
 
+  setWood([r, g, b]) {
+    this.woodMat.color.setRGB(r / 255, g / 255, b / 255);
+  }
+
   _clearMeshes() {
     this.root.traverse(obj => {
       if (obj.geometry) obj.geometry.dispose();
