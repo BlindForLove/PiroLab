@@ -191,7 +191,7 @@ export class ToolpathRenderer {
 
     ctx.save();
     ctx.setTransform(D, 0, 0, D, 0, 0);
-    ctx.lineCap = 'butt';
+    ctx.lineCap = 'round';
 
     let activeStyle = null;
     let activeRapid = false;
@@ -230,12 +230,15 @@ export class ToolpathRenderer {
         if (activeStyle !== style || !activeRapid || segsInPath >= 4096) startStyle(style, true, 0.8);
       } else {
         const isWood = colorMode === 'wood';
+        const isDot = Math.hypot(x1[i] - x0[i], y1[i] - y0[i]) < 0.06;
         const style = isWood
           ? (k === KIND_CUT ? '#190b03' : WOOD_COLORS[power[i] >> 3])
           : colorMode === 'power' ? PWR_COLORS[power[i] >> 3] : OP_COLOR[k];
-        const w = isWood
-          ? Math.max(0.55, vk * (k === KIND_CUT ? 0.24 : k === KIND_SHADE ? 0.105 : 0.18))
-          : Math.max(1, Math.min(2.2, vk * 0.25));
+        const w = isDot
+          ? Math.max(isWood ? 1.3 : 1.6, vk * 0.24)
+          : isWood
+            ? Math.max(0.55, vk * (k === KIND_CUT ? 0.24 : k === KIND_SHADE ? 0.105 : 0.18))
+            : Math.max(1, Math.min(2.2, vk * 0.25));
         if (activeStyle !== style || activeRapid || activeWidth !== w || segsInPath >= 4096) startStyle(style, false, w);
       }
       const ax = vx + x0[i] * vk, ay = vy + (bedH - y0[i]) * vk;

@@ -1,4 +1,4 @@
-import { toDark, shade, contours, pieces, Job } from './core.js';
+import { toDark, shade, stipple, contours, pieces, Job } from './core.js';
 import { makeBox, makeTest, grow, pack } from './box.js';
 import { Grbl, openSerial, simulator } from './grbl.js';
 import { details } from './details.js';
@@ -9,7 +9,7 @@ import { BoxViewer3D } from './view3d.js';
 
 const $ = id => document.getElementById(id), RAPID = 7000;
 const defaultBoard = () => ({ on: false, x: 20, y: 20, w: 160, h: 110, link: true });
-const cfg = { watt: '10', bedW: 200, bedH: 150, fp: 1, air: true, board: defaultBoard() };
+const cfg = { watt: '10', sMax: 1000, maxX: 0, maxY: 0, accel: 800, bedW: 200, bedH: 150, fp: 1, air: true, board: defaultBoard() };
 try { Object.assign(cfg, JSON.parse(localStorage.laserCfg || '{}')); } catch {}
 cfg.board = { ...defaultBoard(), ...(cfg.board || {}) };
 let board = { ...cfg.board };
@@ -63,7 +63,7 @@ function cloneObjData(o) {
     sheet: o.sheet || 0, on: o.on || null,
     cx: o.cx, cy: o.cy, w: o.w, h: o.h, rot: o.rot, flip: !!o.flip, lock: o.lock !== false,
     outline: { ...o.outline },
-    shade: { ...o.shade },
+    shade: { dotStep: 0.5, dotMs: 12, ...o.shade },
     detail: { ...defaultDetail(), ...(o.detail || {}) },
     ring: { ...defaultRing(), ...(o.ring || {}) },
     cut: { ...o.cut }, back: o.back ? { ...o.back } : null,
@@ -184,7 +184,7 @@ async function addFile(f) {
     cy: r2(board.on ? board.y + board.h / 2 : cfg.bedH / 2),
     w: r2(iw * k), h: r2(ih * k), rot: 0, flip: false, lock: true,
     outline: { on: true, kind: 'outer', offset: 0, threshold: 0.15, power: p, speed: 3000, passes: 1 },
-    shade: { on: true, mode: 'dither', brightness: 0, contrast: 0, gamma: 1, invert: false, threshold: 0.5, interval: i, speed: s, pMin: 0, pMax: p, passes: 1 },
+    shade: { on: true, mode: 'dither', brightness: 0, contrast: 0, gamma: 1, invert: false, threshold: 0.5, interval: i, dotStep: 0.5, dotMs: 12, speed: s, pMin: 0, pMax: p, passes: 1 },
     detail: defaultDetail(), ring: defaultRing(),
     cut: { on: false, kind: 'outer', offset: 2, threshold: 0.15, power: 100, speed: c ? c[2] : 100, passes: c ? c[3] : 1 },
   };
@@ -218,10 +218,13 @@ function cached(o, key, deps, fn) {
   return c[key].v;
 }
 function levels(o) {
-  const { mode, brightness, contrast, gamma, invert, threshold, interval } = o.shade;
-  return cached(o, 'shade', [mode, brightness, contrast, gamma, invert, threshold, interval], () => {
-    const { d, W, H } = render(o, interval);
-    return { W, H, l: shade(toDark(d, { brightness, contrast, gamma, invert }), W, H, mode, threshold) };
+  const { mode, brightness, contrast, gamma, invert, threshold, interval, dotStep = 0.5 } = o.shade;
+  const step = mode === 'dots' ? Math.max(0.2, dotStep) : interval;
+  return cached(o, 'shade', [mode, brightness, contrast, gamma, invert, threshold, step], () => {
+    const b = box(o), { d, W, H } = render(o, step);
+    const dark = toDark(d, { brightness, contrast, gamma, invert });
+    if (mode === 'dots') return { W, H, bW: b.w, bH: b.h, step, pts: stipple(dark, W, H, b.w, b.h) };
+    return { W, H, l: shade(dark, W, H, mode, threshold) };
   });
 }
 function lines(o, op) {
@@ -352,7 +355,11 @@ function buildJob() {
   const sObjs = sheetObjs(curSheet);
   updateBacks();
   if (!sObjs.length) throw new Error('Añade primero una imagen o crea una caja en esta hoja');
-  const j = new Job({ bedW: cfg.bedW, bedH: cfg.bedH, sMax: g?.settings[30] || 1000, rapid: RAPID, air: cfg.air });
+  const sMax = g?.settings[30] || cfg.sMax || 1000;
+  const maxX = g?.settings[110] || cfg.maxX || Infinity;
+  const maxY = g?.settings[111] || cfg.maxY || Infinity;
+  const accel = g?.settings[120] || cfg.accel || 800;
+  const j = new Job({ bedW: cfg.bedW, bedH: cfg.bedH, sMax, rapid: RAPID, air: cfg.air, maxX, maxY, accel });
   const ops = [];
   const track = (kind, label, fn) => {
     const startLine = j.lines.length, startSec = j.seconds;
@@ -361,21 +368,22 @@ function buildJob() {
       ops.push({ kind, label, startLine, endLine: j.lines.length, seconds: j.seconds - startSec });
     }
   };
-  const vec = (op, label) => track(op, label, () => {
+  const vec = (op, label, constant = false) => track(op, label, () => {
     for (const o of sObjs) if (o[op]?.on) {
       const b = box(o);
-      j.paths(lines(o, op).map(l => l.map(([x, y]) => [b.x + x, b.y + b.h - y])), o[op]);
+      j.paths(lines(o, op).map(l => l.map(([x, y]) => [b.x + x, b.y + b.h - y])), { ...o[op], constant });
     }
   });
-  vec('outline', 'Contorno marcado');
+  vec('outline', 'Contorno marcado', false);
   track('shade', 'Sombreado', () => {
     for (const o of sObjs) if (o.shade?.on) {
-      const b = box(o), { l, W, H } = levels(o);
-      j.raster(l, W, H, b.x, b.y, b.w, b.h, { ...o.shade, gray: o.shade.mode === 'gray' });
+      const b = box(o), L = levels(o);
+      if (o.shade.mode === 'dots') j.dots(L.pts, b.x, b.y, o.shade);
+      else j.raster(L.l, L.W, L.H, b.x, b.y, b.w, b.h, { ...o.shade, gray: o.shade.mode === 'gray' });
     }
   });
-  vec('detail', 'Detalles');
-  vec('cut', 'Corte'); // siempre al final: la pieza puede soltarse
+  vec('detail', 'Detalles', false);
+  vec('cut', 'Corte', true); // M3 constante para cortar esquinas limpias; siempre al final
   if (!j.bounds) throw new Error('No hay nada que grabar: activa contorno, sombreado, detalles o corte');
   if (j.outside()) throw new Error('Hay algo fuera del área de trabajo. Muévelo o hazlo más pequeño');
   j.finish();
@@ -488,10 +496,16 @@ async function connect(transport, isSim) {
   $('miniState').textContent = 'Conectando…';
   try { await m.start(); } catch (e) { m.close(); throw e; }
   if (m.settings[32] === 0) toast('Aviso: la máquina no está en modo láser ($32=0). En pausa el haz podría seguir encendido.');
+  if (m.settings[30]) { cfg.sMax = m.settings[30]; $('sMax').value = cfg.sMax; }
+  if (m.settings[110]) cfg.maxX = m.settings[110];
+  if (m.settings[111]) cfg.maxY = m.settings[111];
+  if (m.settings[120]) cfg.accel = m.settings[120];
+  saveCfg();
+  log(`Parámetros leídos: S máx ($30)=${m.settings[30] ?? 'sin dato (usando ' + cfg.sMax + ')'}, modo láser ($32)=${m.settings[32] ?? '?'}, vel. máx ($110)=${m.settings[110] ?? '?'} mm/min, acel. ($120)=${m.settings[120] ?? '?'} mm/s²`);
   const mw = m.settings[130], mh = m.settings[131];
   if (mw && mh && (mw !== cfg.bedW || mh !== cfg.bedH)) log(`La máquina indica un recorrido de ${mw} × ${mh} mm`);
-  // Si $30 difiere del trabajo preparado, hay que volver a preparar
-  if (preparedJob && (m.settings[30] || 1000) !== preparedJob.sMax) invalidateJob();
+  // Si $30 o límites de velocidad difieren del trabajo preparado, volver a preparar
+  if (preparedJob && ((m.settings[30] || cfg.sMax || 1000) !== preparedJob.sMax || (m.settings[110] && m.settings[110] < preparedJob.maxX))) invalidateJob();
   liveOv = { feed: 100, power: 100 };
   syncOverrideUI();
   ui();
@@ -602,7 +616,7 @@ async function runFrameRect(x0, y0, x1, y1) {
   }
   const cx0 = Math.max(0, x0), cy0 = Math.max(0, y0);
   const cx1 = Math.min(cfg.bedW, x1), cy1 = Math.min(cfg.bedH, y1);
-  const s = Math.round(cfg.fp / 100 * (g.settings[30] || 1000));
+  const s = Math.round(cfg.fp / 100 * (g.settings[30] || cfg.sMax || 1000));
   const p = (x, y) => `X${x.toFixed(2)} Y${y.toFixed(2)}`;
   await execute(['G21', 'G90', 'M5 S0', `G0 ${p(cx0, cy0)}`, `M3 S${s}`, `G1 F3000 ${p(cx1, cy0)}`, `G1 ${p(cx1, cy1)}`, `G1 ${p(cx0, cy1)}`, `G1 ${p(cx0, cy0)}`, 'M5 S0']);
 }
@@ -891,6 +905,7 @@ function sync() {
       $('detInfo').textContent = n == null ? 'Calculando líneas…' : n ? `${n} ${n === 1 ? 'línea' : 'líneas'} en verde` : 'No sale ninguna línea. Sube la cantidad o cambia el tipo';
     }
     document.querySelectorAll('[data-if]').forEach(e => { e.hidden = sel.shade.mode !== e.dataset.if; });
+    document.querySelectorAll('[data-not]').forEach(e => { e.hidden = sel.shade.mode === e.dataset.not; });
   }
   syncCutWarn();
 }
@@ -1230,9 +1245,23 @@ function preview(o) {
   if (o.shade.on) {
     const L = levels(o);
     if (L !== o.lv) {
-      const c = new OffscreenCanvas(L.W, L.H), x = c.getContext('2d'), im = x.createImageData(L.W, L.H);
-      for (let i = 0, q = 0; i < L.l.length; i++, q += 4) { im.data[q] = 45; im.data[q + 1] = 26; im.data[q + 2] = 12; im.data[q + 3] = L.l[i]; }
-      x.putImageData(im, 0, 0); o.lv = L; o.pic = c;
+      if (L.pts) {
+        const pxPerMm = Math.min(14, Math.max(5, 900 / Math.max(L.bW, L.bH)));
+        const c = new OffscreenCanvas(Math.max(1, Math.round(L.bW * pxPerMm)), Math.max(1, Math.round(L.bH * pxPerMm)));
+        const x = c.getContext('2d');
+        x.fillStyle = 'rgba(45, 24, 10, 0.88)';
+        const rad = Math.max(0.7, 0.13 * pxPerMm);
+        for (const [px, py] of L.pts) {
+          x.beginPath();
+          x.arc(px * pxPerMm, (L.bH - py) * pxPerMm, rad, 0, Math.PI * 2);
+          x.fill();
+        }
+        o.lv = L; o.pic = c;
+      } else {
+        const c = new OffscreenCanvas(L.W, L.H), x = c.getContext('2d'), im = x.createImageData(L.W, L.H);
+        for (let i = 0, q = 0; i < L.l.length; i++, q += 4) { im.data[q] = 45; im.data[q + 1] = 26; im.data[q + 2] = 12; im.data[q + 3] = L.l[i]; }
+        x.putImageData(im, 0, 0); o.lv = L; o.pic = c;
+      }
     }
     p.pic = o.pic;
   }
@@ -2089,6 +2118,7 @@ $('fileP').onchange = guard(async e => {
           type: 'image',
           sheet: raw.sheet || 0,
           on: raw.on || null, back: raw.back || null,
+          shade: { dotStep: 0.5, dotMs: 12, ...(raw.shade || {}) },
           detail: { ...defaultDetail(), ...(raw.detail || {}) },
           ring: { ...defaultRing(), ...(raw.ring || {}) },
           cut: { ...defaultCut(), ...(raw.cut || {}) },
@@ -2120,17 +2150,35 @@ st.ondragover = e => { e.preventDefault(); st.classList.add('drop'); };
 st.ondragleave = () => { st.classList.remove('drop'); };
 st.ondrop = e => { e.preventDefault(); st.classList.remove('drop'); addFiles([...e.dataTransfer.files]); };
 
-for (const k of ['watt', 'bedW', 'bedH', 'fp', 'air']) {
+for (const k of ['watt', 'sMax', 'bedW', 'bedH', 'fp', 'air']) {
   const i = $(k);
   if (k === 'air') i.checked = cfg[k]; else i.value = cfg[k];
   i.onchange = () => {
+    const prevWatt = cfg.watt;
     if (k === 'air') cfg[k] = i.checked;
     else if (k === 'watt') cfg[k] = i.value;
     else { if (i.value !== '') cfg[k] = Math.min(+i.max, Math.max(+i.min, +i.value)); i.value = cfg[k]; }
     if (k === 'fp') $('fpObj').value = cfg.fp;
+    if (k === 'watt' && cfg.watt !== prevWatt && objs.length) {
+      const [, p, s, iv] = ENGRAVE[cfg.watt][1], c = CUT[cfg.watt][0];
+      pushUndo();
+      for (const o of objs) {
+        if (o.type === 'panel' && !o.fixed && c) {
+          o.cut = { ...o.cut, power: c[1], speed: c[2], passes: c[3] };
+        } else if (o.type === 'image') {
+          o.outline = { ...o.outline, power: p };
+          o.shade = { ...o.shade, pMax: p, speed: s, interval: iv };
+          o.detail = { ...o.detail, power: p };
+          if (c) o.cut = { ...o.cut, power: c[1], speed: c[2], passes: c[3] };
+        }
+      }
+      invalidateJob();
+      refresh();
+      toast(`Ajustes de las piezas actualizados para láser de ${cfg.watt.replace('.', ',')} W`);
+    }
     saveCfg();
     presets();
-    if (k === 'bedW' || k === 'bedH' || k === 'air') invalidateJob();
+    if (k === 'bedW' || k === 'bedH' || k === 'air' || k === 'sMax') invalidateJob();
     syncBoardUI();
     draw();
     if (activeTab === 'preview') drawPreview();

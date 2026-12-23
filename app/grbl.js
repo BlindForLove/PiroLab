@@ -22,6 +22,8 @@ export class Grbl {
     this.status = { state: '?', x: 0, y: 0, fs: [0, 0], ov: [100, 100, 100] };
     this.ov = { feed: 100, rapid: 100, power: 100 };
     this.wantOv = { feed: 100, power: 100 };
+    this.hwOv = { feed: false, power: false }; // true si la placa confirma soporte real de Ov:
+    this._ovMiss = { feed: 0, power: 0 };
     this._ovT = null;
     this.homed = false; this.closed = false;
     transport.onData = d => this._data(d);
@@ -31,7 +33,9 @@ export class Grbl {
   async start() {
     await new Promise(r => setTimeout(r, 1800)); // la placa puede reiniciarse al abrir el puerto
     if (this.closed) throw new Error('El puerto se ha cerrado');
+    this.rt(0x90); // fuerza a GRBL 1.1 a incluir Ov: en el primer estado "?" si lo soporta
     this.poll = setInterval(() => this.rt('?'), 250);
+    this.poll.unref?.();
     let timer;
     const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error('La máquina no responde. ¿Está encendida y es el puerto correcto?')), 5000); });
     try { await Promise.race([this.cmd('$$'), late]); } finally { clearTimeout(timer); }
@@ -62,6 +66,7 @@ export class Grbl {
       if (this.closed) return;
       const bytes = [];
       const one = (k, rst, p10, m10, p1, m1) => {
+        if (!this.hwOv[k]) return; // si la placa no soporta Ov:, se reescribe F/S directamente en _pump
         const w = this.wantOv[k], c = this.ov[k];
         if (w === c) return;
         if (w === 100) { bytes.push(rst); this.ov[k] = 100; return; }
@@ -74,8 +79,8 @@ export class Grbl {
       one('feed', 0x90, 0x91, 0x92, 0x93, 0x94);
       one('power', 0x99, 0x9a, 0x9b, 0x9c, 0x9d);
       if (bytes.length) this.rt(Uint8Array.from(bytes));
-      if (this.ov.feed !== this.wantOv.feed || this.ov.power !== this.wantOv.power) {
-        this._ovT = setTimeout(step, 35);
+      if ((this.hwOv.feed && this.ov.feed !== this.wantOv.feed) || (this.hwOv.power && this.ov.power !== this.wantOv.power)) {
+        this._ovT = setTimeout(step, 15);
       }
     };
     step();
@@ -108,7 +113,10 @@ export class Grbl {
     if (this.closed) return Promise.reject(new Error('Sin conexión'));
     this._kickOv();
     return new Promise((ok, no) => {
-      this.job = { lines, i: 0, acked: 0, ok, no, t0: Date.now() };
+      this.job = {
+        lines, i: 0, acked: 0, ok, no, t0: Date.now(),
+        g: 0, progF: null, progS: null, sentF: null, sentS: null,
+      };
       this._pump();
     });
   }
@@ -146,19 +154,58 @@ export class Grbl {
     this.on.close?.();
   }
 
+  // Reescribe F y S al vuelo cuando la placa no soporta overrides en tiempo real por hardware
+  _scaleJobLine(raw) {
+    const j = this.job;
+    const kf = this.hwOv.feed ? 1 : this.wantOv.feed / 100;
+    const kp = this.hwOv.power ? 1 : this.wantOv.power / 100;
+    let gm, fm, sm;
+    if ((gm = /\bG(0|1)\b/.exec(raw))) j.g = +gm[1];
+    if ((fm = /F([\d.]+)/.exec(raw))) j.progF = +fm[1];
+    if ((sm = /S([\d.]+)/.exec(raw))) j.progS = +sm[1];
+    if (/M5|M2\b/.test(raw)) { j.progS = 0; j.sentS = 0; return raw; }
+
+    const sMax = this.settings[30] || 1000;
+    const maxF = Math.min(this.settings[110] || Infinity, this.settings[111] || Infinity);
+    const effF = j.progF !== null ? Math.max(10, Math.min(maxF, Math.round(j.progF * kf))) : null;
+    const effS = j.progS !== null ? (j.progS > 0 ? Math.max(1, Math.min(sMax, Math.round(j.progS * kp))) : 0) : null;
+
+    if (fm && effF === j.progF) j.sentF = effF;
+    if (sm && effS === j.progS) j.sentS = effS;
+    if (effF === j.sentF && effS === j.sentS && (!fm || effF === j.progF) && (!sm || effS === j.progS)) return raw;
+    if (j.g !== 1 && !fm && !sm) return raw;
+
+    let out = raw;
+    if (effF !== null) {
+      if (fm) { out = out.replace(/F[\d.]+/, `F${effF}`); j.sentF = effF; }
+      else if (j.g === 1 && effF !== j.sentF && /[XY]/.test(out)) { out += `F${effF}`; j.sentF = effF; }
+    }
+    if (effS !== null) {
+      if (sm) { out = out.replace(/S[\d.]+/, `S${effS}`); j.sentS = effS; }
+      else if (j.g === 1 && effS !== j.sentS && /[XY]/.test(out)) { out += `S${effS}`; j.sentS = effS; }
+    }
+    return out;
+  }
+
   _pump() {
+    let batch = '';
     for (;;) {
       let it, fromJob = false;
       if (this.queue.length) it = this.queue[0];
-      else if (this.job && this.job.i < this.job.lines.length) { it = { line: this.job.lines[this.job.i], job: true }; fromJob = true; }
-      else return;
+      else if (this.job && this.job.i < this.job.lines.length) {
+        const scaled = this._scaleJobLine(this.job.lines[this.job.i]);
+        it = { line: scaled, job: true };
+        fromJob = true;
+      } else break;
       const len = it.line.length + 1;
       // Los comandos "$" escriben en EEPROM: se envían de uno en uno
-      if (this.sent.length && (this.used + len > RX || it.line[0] === '$')) return;
+      if ((this.sent.length || batch) && (this.used + len > RX || it.line[0] === '$')) break;
       if (fromJob) this.job.i++; else this.queue.shift();
       it.len = len; this.used += len; this.sent.push(it);
-      this.t.write(enc.encode(it.line + '\n'));
+      batch += it.line + '\n';
+      if (it.line[0] === '$') break;
     }
+    if (batch) this.t.write(enc.encode(batch));
   }
 
   _data(d) {
@@ -172,7 +219,7 @@ export class Grbl {
     if (s[0] === '<') return this._status(s);
     this.on.log?.(s);
     let m;
-    if ((m = /^\$(\d+)=([-\d.]+)/.exec(s))) this.settings[m[1]] = +m[2];
+    if ((m = /^\$(\d+)\s*=\s*([-\d.]+)/.exec(s))) this.settings[m[1]] = +m[2];
     else if ((m = /^ALARM:(\d+)/.exec(s))) {
       this.homed = false;
       this._abort(new Error(`Alarma ${m[1]}: ${ALARMS[m[1]] || 'consulta el manual'}`));
@@ -217,10 +264,27 @@ export class Grbl {
       if (k === 'Ov') {
         const ov = v.split(',').map(Number);
         if (ov.length >= 3) {
+          const firstHw = !this.hwOv.feed && !this.hwOv.power && !this._ovMiss.feed && !this._ovMiss.power;
+          if (firstHw) { this.hwOv.feed = true; this.hwOv.power = true; }
           st.ov = ov;
           if (!this._ovT) {
-            this.ov.feed = ov[0]; this.ov.rapid = ov[1]; this.ov.power = ov[2];
-            if (ov[0] !== this.wantOv.feed || ov[2] !== this.wantOv.power) this._kickOv();
+            // Si tras 3 estados seguidos (>750 ms) la placa sigue clavada en 100, esa placa ignora los bytes 0x90..0x9D
+            if (this.hwOv.power && this.wantOv.power !== 100 && this.ov.power === this.wantOv.power && ov[2] === 100) {
+              if (++this._ovMiss.power >= 3) this.hwOv.power = false;
+            } else {
+              this._ovMiss.power = 0;
+              this.ov.power = ov[2];
+            }
+            if (this.hwOv.feed && this.wantOv.feed !== 100 && this.ov.feed === this.wantOv.feed && ov[0] === 100) {
+              if (++this._ovMiss.feed >= 3) this.hwOv.feed = false;
+            } else {
+              this._ovMiss.feed = 0;
+              this.ov.feed = ov[0];
+            }
+            this.ov.rapid = ov[1];
+            if ((this.hwOv.feed && this.ov.feed !== this.wantOv.feed) || (this.hwOv.power && this.ov.power !== this.wantOv.power)) {
+              this._kickOv();
+            }
           }
         }
       }

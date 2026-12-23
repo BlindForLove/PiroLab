@@ -41,7 +41,7 @@ Si trabajas con un retal o una tabla concreta (por ejemplo, **16 × 11 cm** o **
 
 ![Los tres tipos de sombreado](docs/sombreados.png)
 
-**Puntos** (fotos), **grises por potencia** (degradados suaves) y **blanco y negro** (logos).
+**Tramado por barrido** (fotos suaves línea a línea), **Puntos reales / punteado** (pirograbado punto a punto real, donde el láser va picando punto por punto con separación y milisegundos ajustables sin unir líneas), **grises por potencia** (degradados suaves) y **blanco y negro** (logos).
 
 ## Detalles
 

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { contours, area, shade, toDark, Job } from '../app/core.js';
+import { contours, area, shade, stipple, toDark, Job } from '../app/core.js';
 import { Grbl, simulator } from '../app/grbl.js';
 
 // Imagen de prueba: f(x,y) -> [gris, alfa]
@@ -44,7 +44,7 @@ test('el tramado conserva el tono medio y no ensucia el blanco', () => {
 function burns(lines) {
   let x = 0, y = 0, s = 0, g = 0, on = false; const out = [];
   for (const l of lines) {
-    if (/M4/.test(l)) on = true; if (/M5|M2/.test(l)) on = false;
+    if (/M[34]/.test(l)) on = true; if (/M5|M2/.test(l)) on = false;
     let nx = x, ny = y;
     for (const [, k, v] of l.matchAll(/([GXYSF])(-?[\d.]+)/g)) { if (k === 'G' && +v < 2) g = +v; if (k === 'S') s = +v; if (k === 'X') nx = +v; if (k === 'Y') ny = +v; }
     if (nx !== x || ny !== y) { if (on && g === 1 && s > 0) out.push({ x0: x, y0: y, x1: nx, y1: ny, s }); x = nx; y = ny; }
@@ -67,10 +67,33 @@ test('el sobrerrecorrido no sale del área y se detecta lo que está fuera', () 
   j.paths([[[190, 10], [205, 10], [190, 10]]], { speed: 100, power: 100 });
   assert.equal(j.outside(), true);
 });
-test('corte: pasadas y láser apagado en los desplazamientos', () => {
+test('corte: pasadas, potencia constante M3 y láser apagado en los desplazamientos', () => {
   const j = new Job({ bedW: 200, bedH: 150 });
-  j.paths([[[1, 1], [2, 1], [2, 2], [1, 1]], [[5, 5], [6, 5], [6, 6], [5, 5]]], { speed: 100, power: 100, passes: 3 });
-  assert.equal(burns(j.finish().lines).length, 18);
+  j.paths([[[1, 1], [2, 1], [2, 2], [1, 1]], [[5, 5], [6, 5], [6, 6], [5, 5]]], { speed: 100, power: 100, passes: 3, constant: true });
+  const ls = j.finish().lines;
+  assert.ok(ls.includes('M3 S0'));
+  assert.ok(ls.filter(l => l.startsWith('G0 ') && !l.endsWith('X0 Y0')).every(l => /S0$/.test(l)));
+  assert.equal(burns(ls).length, 18);
+});
+test('sombreado rápido: limita F a $110 y amplía la carrerilla (overscan) para no perder potencia en M4', () => {
+  const j = new Job({ bedW: 200, bedH: 150, maxX: 4000, accel: 500 });
+  j.raster(Uint8Array.from([255, 255]), 2, 1, 50, 50, 20, 1, { speed: 6000, pMax: 80 });
+  const g0 = j.lines.find(l => l.startsWith('G0 '));
+  const g1 = j.lines.find(l => l.startsWith('G1 F'));
+  assert.match(g1, /^G1 F4000 /); // limitado a $110=4000 para que M4 no baje la potencia al 66 %
+  const preX = +/X([\d.]+)/.exec(g0)[1];
+  assert.ok(50 - preX > 4.5, `overscan ${50 - preX} mm insuficiente`);
+});
+test('punteado real (dots): quema puntos individuales en M3 sin unirlos en líneas y deja el blanco limpio', () => {
+  const dark = toDark(img(20, 20, (x) => [x < 10 ? 0 : 255]));
+  const pts = stipple(dark, 20, 20, 10, 10);
+  assert.ok(pts.length >= 180 && pts.length <= 210, `puntos ${pts.length}`);
+  assert.ok(pts.every(([x]) => x <= 5.3), 'ningún punto en la mitad blanca');
+  const j = new Job({ bedW: 200, bedH: 150 });
+  j.dots(pts.slice(0, 5), 10, 20, { pMax: 70, dotMs: 15 });
+  const b = burns(j.finish().lines);
+  assert.equal(b.length, 5);
+  assert.ok(b.every(seg => Math.hypot(seg.x1 - seg.x0, seg.y1 - seg.y0) < 0.05 && seg.s === 700));
 });
 
 const connect = async (o) => { const sim = simulator(o); sim.log = []; const g = new Grbl(sim); await g.start(); return [sim, g]; };
@@ -107,18 +130,21 @@ test('un error a mitad de trabajo lo detiene', async () => {
 });
 test('cambiar velocidad y potencia en mitad del trabajo sin parar ni llenar el búfer', async () => {
   const [sim, g] = await connect({ speedup: 2 });
-  await g.home(); sim.log.length = 0;
-  const run = g.run(['G90', 'M4 S0', ...Array.from({ length: 40 }, (_, i) => `G1 X${(i % 2) * 30}S600F2000`)]);
-  await new Promise(r => setTimeout(r, 250));
-  g.setOverride('feed', 135);
-  g.setOverride('power', 78);
-  await new Promise(r => setTimeout(r, 450));
-  assert.deepEqual(sim.overrides, { feed: 135, power: 78 });
-  assert.deepEqual(g.status.ov, [135, 100, 78]);
-  g.resetOverrides();
-  await new Promise(r => setTimeout(r, 300));
-  assert.deepEqual(sim.overrides, { feed: 100, power: 100 });
-  await run;
-  assert.ok(sim.maxRx <= 128, `búfer ${sim.maxRx}`);
-  g.close();
+  try {
+    await g.home(); sim.log.length = 0;
+    const run = g.run(['G90', 'M4 S0', ...Array.from({ length: 40 }, (_, i) => `G1 X${(i % 2) * 30}S600F2000`)]);
+    await new Promise(r => setTimeout(r, 250));
+    g.setOverride('feed', 135);
+    g.setOverride('power', 78);
+    await new Promise(r => setTimeout(r, 600));
+    assert.deepEqual(sim.overrides, { feed: 135, power: 78 });
+    assert.deepEqual(g.status.ov, [135, 100, 78]);
+    g.resetOverrides();
+    await new Promise(r => setTimeout(r, 350));
+    assert.deepEqual(sim.overrides, { feed: 100, power: 100 });
+    await run;
+    assert.ok(sim.maxRx <= 128, `búfer ${sim.maxRx}`);
+  } finally {
+    g.close();
+  }
 });

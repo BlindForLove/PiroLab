@@ -47,6 +47,30 @@ export function shade(dark, w, h, mode, threshold = 0.5) {
   return out;
 }
 
+// Puntos individuales [xMm, yMm] (desde abajo-izquierda, Y hacia arriba) para pirograbado punto a punto real.
+export function stipple(dark, w, h, wMm, hMm) {
+  const dx = wMm / w, dy = hMm / h;
+  const grid = shade(dark, w, h, 'dither');
+  const pts = [];
+  for (let r = h - 1, rowIdx = 0; r >= 0; r--, rowIdx++) {
+    const dir = rowIdx & 1 ? -1 : 1;
+    const row = r * w;
+    for (let k = 0; k < w; k++) {
+      const c = dir > 0 ? k : w - 1 - k;
+      if (!grid[row + c]) continue;
+      // Ligera variación orgánica (±18 %) para evitar rejilla artificial
+      const h1 = Math.sin((c + 1) * 12.9898 + (r + 1) * 78.233) * 43758.5453;
+      const h2 = Math.sin((c + 1) * 93.9898 + (r + 1) * 67.345) * 24634.6345;
+      const jx = ((h1 - Math.floor(h1)) - 0.5) * 0.36;
+      const jy = ((h2 - Math.floor(h2)) - 0.5) * 0.36;
+      const x = Math.min(wMm, Math.max(0, (c + 0.5 + jx) * dx));
+      const y = Math.min(hMm, Math.max(0, (h - r - 0.5 + jy) * dy));
+      pts.push([x, y]);
+    }
+  }
+  return pts;
+}
+
 // ---------- Contornos ----------
 export function hasTransparency(rgba) {
   let n = 0;
@@ -270,13 +294,12 @@ export function contours(rgba, w, h, mm, { kind = 'outer', offset = 0, threshold
 const num = v => { const s = v.toFixed(3).replace(/\.?0+$/, ''); return s === '-0' ? '0' : s; };
 
 export class Job {
-  constructor({ bedW, bedH, sMax = 1000, rapid = 7000, air = true }) {
-    Object.assign(this, { bedW, bedH, sMax, rapid });
+  constructor({ bedW, bedH, sMax = 1000, rapid = 7000, air = true, maxX = Infinity, maxY = Infinity, accel = 800 }) {
+    Object.assign(this, { bedW, bedH, sMax, rapid, maxX, maxY, accel: accel > 0 ? accel : 800 });
     this.lines = ['G21', 'G90', 'G17', 'G94', 'M5 S0'];
     if (air) this.lines.push('M8');
     this.seconds = 0; this.x = 0; this.y = 0;
     this.bounds = null;
-    this.accel = 1000;
   }
   _burn(x, y) {
     const b = this.bounds ||= { x0: x, y0: y, x1: x, y1: y };
@@ -285,7 +308,12 @@ export class Job {
   _time(x, y, f) { this.seconds += Math.hypot(x - this.x, y - this.y) / f * 60; this.x = x; this.y = y; }
 
   // levels: 0..255, fila 0 = arriba (Y mayor). x0,y0 = esquina inferior izquierda en mm.
-  raster(levels, w, h, x0, y0, wMm, hMm, { speed, pMin = 0, pMax, overscan = 2.5, passes = 1, gray = false }) {
+  raster(levels, w, h, x0, y0, wMm, hMm, { speed, pMin = 0, pMax, overscan, passes = 1, gray = false }) {
+    // Si F supera el límite $110 de la máquina, GRBL en M4 recorta la potencia proporcionalmente
+    const effSpeed = Math.max(10, Math.min(speed, this.maxX || Infinity));
+    // Carrerilla suficiente (v²/2a) para alcanzar el 100 % de F y de potencia antes de entrar al dibujo
+    const autoOver = Math.min(12, Math.max(2.5, ((effSpeed / 60) ** 2) / (2 * this.accel) * 1.15));
+    const over = overscan ?? autoOver;
     const dx = wMm / w, dy = hMm / h, L = this.lines, S = new Int32Array(256);
     for (let i = 1; i < 256; i++) S[i] = Math.round((gray ? pMin + (pMax - pMin) * i / 255 : pMax) / 100 * this.sMax);
     L.push('M4 S0');
@@ -300,9 +328,9 @@ export class Job {
         const y = y0 + (h - r - 0.5) * dy, xa = x0 + a * dx, xb = x0 + (b + 1) * dx;
         const from = dir > 0 ? xa : xb, to = dir > 0 ? xb : xa;
         const clip = v => Math.min(Math.max(v, Math.min(0, xa)), Math.max(this.bedW, xb));
-        const pre = clip(from - dir * overscan), post = clip(to + dir * overscan);
+        const pre = clip(from - dir * over), post = clip(to + dir * over);
         L.push(`G0 X${num(pre)} Y${num(y)}`); this._time(pre, y, this.rapid);
-        let head = first ? `G1 F${speed} ` : 'G1 '; first = false;
+        let head = first ? `G1 F${effSpeed} ` : 'G1 '; first = false;
         const emit = (x, s) => { L.push(`${head}X${num(x)}S${s}`); head = ''; };
         if (Math.abs(pre - from) > 1e-6) emit(from, 0);
         const n = b - a + 1;
@@ -314,7 +342,7 @@ export class Job {
           k = e;
         }
         if (Math.abs(post - to) > 1e-6) emit(post, 0);
-        this._time(post, y, speed); this.seconds += 2 * speed / 60 / this.accel;
+        this._time(post, y, effSpeed); this.seconds += 2 * effSpeed / 60 / this.accel;
         this._burn(xa, y); this._burn(xb, y);
         dir = -dir;
       }
@@ -322,18 +350,47 @@ export class Job {
     L.push('M5 S0');
   }
 
+  // Pirograbado punto a punto real: cada punto es un pulso individual en M3 (potencia constante), nunca líneas seguidas.
+  dots(pts, x0, y0, { pMax, dotMs = 12, passes = 1 }) {
+    if (!pts.length) return;
+    const L = this.lines, s = Math.round(pMax / 100 * this.sMax);
+    const d = 0.03; // microtramo < mitad del haz (0,08 mm) para que GRBL con $32=1 dispare un punto circular limpio
+    const f = Math.max(15, Math.min(2000, Math.round(d * 60000 / Math.max(1, dotMs))));
+    L.push('M3 S0');
+    for (let p = 0; p < passes; p++) {
+      let first = true;
+      const list = p & 1 ? [...pts].reverse() : pts;
+      for (const [px, py] of list) {
+        const x = x0 + px, y = y0 + py;
+        const x2 = x + d <= this.bedW ? x + d : x - d;
+        L.push(`G0 X${num(x)} Y${num(y)} S0`);
+        this._time(x, y, this.rapid);
+        L.push(`${first ? `G1 F${f} ` : 'G1 '}X${num(x2)} S${s}`);
+        first = false;
+        this.seconds += Math.max(dotMs / 1000, d / f * 60) + 0.008;
+        this.x = x2; this.y = y;
+        this._burn(x, y);
+      }
+    }
+    L.push('M5 S0');
+  }
+
   // Líneas en coordenadas de máquina. En las abiertas, las pasadas van y vuelven.
-  paths(loops, { speed, power, passes = 1 }) {
+  // constant=true (Corte) usa M3 para no perder potencia en esquinas, dientes ni curvas cerradas.
+  paths(loops, { speed, power, passes = 1, constant = false }) {
     if (!loops.length) return;
+    const maxV = Math.min(this.maxX || Infinity, this.maxY || Infinity);
+    const effSpeed = Math.max(10, Math.min(speed, maxV));
     const L = this.lines, s = Math.round(power / 100 * this.sMax);
-    L.push('M4 S0');
+    L.push(constant ? 'M3 S0' : 'M4 S0');
     for (const l of loops) {
-      L.push(`G0 X${num(l[0][0])} Y${num(l[0][1])}`); this._time(...l[0], this.rapid);
+      L.push(constant ? `G0 X${num(l[0][0])} Y${num(l[0][1])} S0` : `G0 X${num(l[0][0])} Y${num(l[0][1])}`);
+      this._time(...l[0], this.rapid);
       const open = l[0][0] !== l.at(-1)[0] || l[0][1] !== l.at(-1)[1], n = l.length;
       for (let p = 0; p < passes; p++) for (let i = 1; i < n; i++) {
         const q = l[open && p % 2 ? n - 1 - i : i];
-        L.push(`${i === 1 && !p ? `G1 F${speed} S${s} ` : ''}X${num(q[0])}Y${num(q[1])}`);
-        this._time(...q, speed); this._burn(...q);
+        L.push(`${i === 1 && !p ? `G1 F${effSpeed} S${s} ` : ''}X${num(q[0])}Y${num(q[1])}`);
+        this._time(...q, effSpeed); this._burn(...q);
       }
       this._burn(...l[0]);
     }
